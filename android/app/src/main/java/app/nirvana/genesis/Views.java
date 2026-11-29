@@ -207,10 +207,14 @@ final class Views {
             .build();
     }
 
-    /** Serves `<revision>/<path>` from the applet's folder, and nothing outside a numbered revision. */
+    /**
+     * Serves `<revision>/<path>` from the applet's folder, and nothing outside a numbered revision.
+     * The loader decodes the path, so `..%2F` arrives as a `..` segment that would climb out of the
+     * revision to the applet's resume file and stored values; such a path is refused.
+     */
     private WebViewAssetLoader.PathHandler revisions(File folder) {
         WebViewAssetLoader.InternalStoragePathHandler files = new WebViewAssetLoader.InternalStoragePathHandler(activity, folder);
-        return path -> REVISION_PATH.matcher(path).matches() ? files.handle(path) : null;
+        return path -> REVISION_PATH.matcher(path).matches() && !java.util.Arrays.asList(path.split("/")).contains("..") ? files.handle(path) : null;
     }
 
     static String origin(String url) {
