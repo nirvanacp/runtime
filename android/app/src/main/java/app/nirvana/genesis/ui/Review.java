@@ -442,8 +442,9 @@ public final class Review {
 
     public void installed(JSONObject command) {
         String id = command.optString("appletId");
-        // Applied only now, so a cancelled or failed install leaves no sign-in behind.
-        if (id.equals(separatePending) && !command.optBoolean("updated")) ui.actions.startSeparateSignIn(id);
+        // Applied only now, so a cancelled or failed install leaves no sign-in behind. A replacement
+        // that erased the old applet reports `updated` too; its old sign-in is already forgotten.
+        if (id.equals(separatePending)) ui.actions.startSeparateSignIn(id);
         separatePending = null;
         ui.pages.push(INSTALLED, () -> installedPage(command), () -> ui.pages.remove(INSTALLED), false);
     }
