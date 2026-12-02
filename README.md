@@ -84,7 +84,7 @@ gh attestation verify genesis-<version>.apk --repo nirvanacp/genesis
 adb -s <serial> install genesis-<version>.apk
 ```
 
-A version with a `-`, such as `0.1.0-alpha.1`, is published as a prerelease. Genesis runs on Android 8.0 (API 26) and later.
+A version with a `-`, such as `0.3.0-beta.1`, is published as a prerelease. Genesis runs on Android 8.0 (API 26) and later.
 
 ## Example applets
 
@@ -99,7 +99,7 @@ A version with a `-`, such as `0.1.0-alpha.1`, is published as a prerelease. Gen
 
 ## Build your own applet
 
-Applets are built with [Let](https://github.com/nirvanacp/let), in any directory. You need Node 24.15.0, a device or emulator with the Genesis developer build ([download](#download)) reachable over `adb`, and Go 1.24 or later if your app needs a servelet. You don't need this repository.
+Applets are built with [Let](https://github.com/nirvanacp/let), in any directory; its [quick start](https://github.com/nirvanacp/let#quick-start) takes you from nothing to an applet on a device. You need Node 24.15.0 or later, a device or emulator with the Genesis developer build ([download](#download)) reachable over `adb`, and Go 1.24 or later if your app needs a servelet. You don't need this repository.
 
 ```sh
 npx @nirvanacp/applet-tools create my-applet --origin https://example.com --name "Example"
@@ -217,7 +217,7 @@ The root `package.json` is an npm workspace over `let/packages/*`. The applets d
 
 What works today, on Android emulators and a physical Samsung phone:
 
-- the runtime: manifest schema 6, bundle format 3, document protocol 2, page control API 1, with `@nirvanacp/sdk` and the tools at `0.1.0-alpha.1`;
+- the runtime: manifest schema 6, bundle format 3, document protocol 2, page control API 1, with `@nirvanacp/sdk` and the tools at `0.2.0`;
 - up to three website contexts per applet, on WebView or GeckoView;
 - applet storage, HTTPS services with pinned certificates, and servelets on the phone;
 - installing applets from GitHub releases or bundle files, with review and updates;
@@ -244,3 +244,7 @@ Work in this workspace falls into three layers, each with its own instructions:
 | Servelets | An applet's Go backend | `let/factory/servelets/AGENTS.md` |
 
 The instructions are written for coding agents and read just as well for people. They cover nested repositories, worktrees, branch names (`feat/…`, `fix/…`, `docs/…`), the commit format `feat/(<area>): message`, and the checks to run before committing. Pull requests go to `develop`. Run `sh tools/git-hooks/install.sh` once after cloning to install the branch name and worktree hooks.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
