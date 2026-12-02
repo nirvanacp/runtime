@@ -141,12 +141,22 @@ Several threads and agents can work at the same time, each on its own applet, fe
 
 - Each thread uses its own emulator for the whole task, and only that one. An emulator is in use when it is booted and not open in your own thread's Device panel. Treat it as another thread's, or the developer's, even when it looks idle. Never install on it, uninstall from it, type into it, take screenshots of it, forward ports to it or close it.
 - To get an emulator, call `device_list`, pick an Android emulator with `booted: false` and `physical: false`, and open it with `device_open`. If your thread already has one open (`open` in `device_list`), or your workspace reference names one, reuse it.
-- When every emulator is in use, create a new one instead of sharing: copy the system image and device profile of `Genesis_Verify_API_37` into a new AVD named `Genesis_Verify_API_37_<n>`, using the next free `<n>`, with `"$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n Genesis_Verify_API_37_<n> -k "system-images;android-37.0;google_apis_playstore;arm64-v8a" -d medium_phone`. Then open it with `device_open`. Never delete an AVD you did not create in this task.
+- When every emulator is in use, create a new one instead of sharing: a new AVD named `Genesis_Verify_API_37_<n>`, using the next free `<n>`, with the system image and device profile of `Genesis_Verify_API_37`: `"$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n Genesis_Verify_API_37_<n> -k "system-images;android-37.0;google_apis_playstore;arm64-v8a" -d medium_phone`. Then open it with `device_open`. Never delete an AVD you did not create in this task, except through **Emulator cleanup**.
 - Find your emulator's adb serial, such as `emulator-5556`, from `adb devices` and `adb -s <serial> emu avd name`. Pass it to every device command: `adb -s <serial>`, `genesis-applet ... --device <serial>` (with `--application app.nirvana.genesis.dev` for the developer build), `enter-secret.mjs --device <serial>`. Never run `adb` without `-s` or rely on a default device. `android/gradlew :app:installDebug` installs on every connected device unless `ANDROID_SERIAL` is set, so run it as `ANDROID_SERIAL=<serial> android/gradlew -p android :app:installDebug`.
 - A new emulator starts empty. Install the Genesis debug build and the applets the task needs, and sign in with the test accounts skill when a journey needs an account. Never copy sessions or data from another thread's emulator.
 - Applet backends run on the computer with ports reserved per applet, so one backend serves every emulator. Agents still start backends only when the user asks. Never stop, restart or reconfigure a backend that another thread may be using; when the task needs that, ask first.
 - Record the AVD name and serial in workspace references and handoffs (see **Worktree handoffs**). Give each delegated agent that drives a device its own emulator, or pass yours only when you will not use it until the agent finishes. Two agents never drive one emulator at the same time.
 - When the task ends, close the emulator with `device_close` unless the user is still using it or asked to keep it open, so another thread can use it.
+
+### Emulator cleanup
+
+Each emulator takes several gigabytes, so the Genesis AVDs expire on a 3-day cycle: every 3 days the two most recently used ones stay and the rest are deleted. The cycle covers only `Genesis_Verify_API_37` and `Genesis_Verify_API_37_<n>`; never delete any other AVD, such as `Medium_Phone`.
+
+- Before a task opens or creates an emulator, check the marker file `~/.android/avd/.genesis-avd-cleanup`. When it exists and is less than 3 days old (`find ~/.android/avd/.genesis-avd-cleanup -mtime -3` prints it), skip the cleanup.
+- Otherwise rank the Genesis AVDs by last use, newest first: `ls -t ~/.android/avd/Genesis_Verify_API_37*.avd/userdata-qemu.img.qcow2`. The emulator writes this file while it runs; an AVD that has never booted has none and counts as the oldest.
+- Keep the first two. Delete each other one with `"$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" delete avd -n <name>`, unless it is booted: an AVD that `adb -s <serial> emu avd name` reports for a serial in `adb devices` belongs to a running thread and stays until the next cycle.
+- Then `touch ~/.android/avd/.genesis-avd-cleanup` to start the next 3-day cycle, and name the deleted AVDs in the response.
+- A deleted AVD loses its installs and signed-in sessions. When fewer emulators are free than the task needs, create one as **One emulator per thread** describes.
 
 ### The physical phone
 
