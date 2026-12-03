@@ -186,6 +186,23 @@ impl Applets {
         }
     }
 
+    /// The servelets the applet's current revision bundles and can run.
+    pub fn servelets_of(&self, applet_id: &str) -> Vec<LocalServelet> {
+        match self.installed.get(applet_id) {
+            Some(Installed::Current { servelets, .. }) => servelets.values().filter_map(|s| s.as_ref().ok()).cloned().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Another installed applet's copy of `servelet` (same id and module), when one bundles it.
+    pub fn shared_copy(&self, applet_id: &str, servelet: &LocalServelet) -> Option<LocalServelet> {
+        self.installed
+            .keys()
+            .filter(|other| other.as_str() != applet_id)
+            .flat_map(|other| self.servelets_of(other))
+            .find(|s| s.same(servelet))
+    }
+
     /// The absolute path of the current revision's icon, when its manifest names one that exists.
     pub fn icon(&self, applet_id: &str) -> Option<String> {
         let (revision, manifest) = self.current(applet_id)?;
@@ -516,7 +533,12 @@ fn local_servelet(directory: &Path, service_id: &str, hashes: &BTreeMap<&str, &s
     if !path.is_file() {
         return Err("servelet.wasm is missing".into());
     }
-    Ok(LocalServelet { wasm: path, sha256: sha256.into() })
+    // The id and the hash name the servelet's shared data directory.
+    let id = text("id").filter(|id| crate::imports::is_id(id)).ok_or("servelet.json has no valid id")?;
+    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        return Err("servelet.json has an invalid sha256".into());
+    }
+    Ok(LocalServelet { id: id.into(), wasm: path, sha256: sha256.into() })
 }
 
 fn write_revision(directory: &Path, bundle: &Bundle, files: VerifiedFiles) -> Result<(), String> {

@@ -582,9 +582,11 @@ impl Host {
         }
     }
 
-    /// Destroys the applet's views. Documents receive `retired` first.
+    /// Destroys the applet's views. Documents receive `retired` first. Its queued servelet
+    /// requests are skipped, and a servelet no other open applet uses stops.
     pub fn retire_session(&mut self, applet_id: &str) {
         let Some(session) = self.contexts.sessions.remove(applet_id) else { return };
+        crate::servelets::drop_applet(applet_id);
         self.forget_dirty(applet_id, None);
         if debug_log::on(applet_id) {
             debug_log::host(applet_id, "applet.close", json!({}));
@@ -649,7 +651,6 @@ impl Host {
             self.contexts.sessions.values().filter(|s| s.suspended_at_ms.is_some()).map(|s| s.applet_id.clone()).collect();
         for applet_id in suspended {
             self.retire_for_resume(&applet_id);
-            crate::servelets::drop_applet(&applet_id);
         }
     }
 

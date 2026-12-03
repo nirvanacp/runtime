@@ -10,7 +10,8 @@ use crate::{
     imports::{self, Verified, VerifiedFiles},
     semver,
     source::{self, Source},
-    servelets, storage_worker,
+    servelets::{self, ErasedServelet, LocalServelet},
+    storage_worker,
 };
 use genesis_contracts::*;
 use serde::{Deserialize, Serialize};
@@ -820,8 +821,9 @@ impl Host {
         let id = bundle.manifest.id.clone();
         let updated = self.applets.source(&id).is_some();
         let version = source.version().map(String::from);
+        let before = self.applets.servelets_of(&id);
         let (_, previous) = self.applets.install(bundle, files, source)?;
-        // The new revision's servelets open on the same databases at their next request.
+        self.retire_servelets(&id, before);
         servelets::drop_applet(&id);
         self.clear_update(&id);
         let was_active = self.is_live(&id);
@@ -847,15 +849,52 @@ impl Host {
         self.show_launcher();
     }
 
+    /// After an install, a servelet of the old revision that no installed applet bundles any more
+    /// is retired: its database moves to the new revision's servelet of the same id, when that
+    /// has none yet, and is deleted when the new revision has no servelet of that id.
+    fn retire_servelets(&mut self, applet_id: &str, before: Vec<LocalServelet>) {
+        let after = self.applets.servelets_of(applet_id);
+        let mut seen: Vec<LocalServelet> = Vec::new();
+        for old in before {
+            if seen.iter().any(|s| s.same(&old)) {
+                continue;
+            }
+            seen.push(old.clone());
+            if after.iter().any(|s| s.same(&old)) || self.applets.shared_copy(applet_id, &old).is_some() {
+                continue;
+            }
+            let to = after.iter().find(|s| s.id == old.id).cloned();
+            servelets::retire(old, to);
+        }
+    }
+
+    /// Deletes the applet's data in its servelets and its kept watch values. A servelet only
+    /// this applet bundles loses its database; a shared one deletes the applet's own data, and
+    /// runs from another applet's copy of the module, since this applet's files may go next.
+    fn erase_servelets(&mut self, applet_id: &str) {
+        let mut erased: Vec<ErasedServelet> = Vec::new();
+        for servelet in self.applets.servelets_of(applet_id) {
+            if erased.iter().any(|e| e.servelet.same(&servelet)) {
+                continue;
+            }
+            erased.push(match self.applets.shared_copy(applet_id, &servelet) {
+                Some(copy) => ErasedServelet { servelet: copy, shared: true },
+                None => ErasedServelet { servelet, shared: false },
+            });
+        }
+        servelets::erase_applet(applet_id, erased);
+        crate::store::erase(Some(applet_id));
+    }
+
     /// Retires the applet and forgets where it was.
     fn retire_active_applet(&mut self, applet_id: &str) {
         self.forget_resume(applet_id);
         self.retire_session(applet_id);
     }
 
-    /// Deletes the applet's stored documents and namespace, and its servelets' databases. The
-    /// install or removal waits for `deletion_completed`, so an applet whose stored documents
-    /// could not be erased stays as it was.
+    /// Deletes the applet's stored documents and namespace; once that worked, `deletion_completed`
+    /// deletes its servelet data and kept watch values. The install or removal waits for it, so
+    /// an applet whose stored documents could not be erased stays as it was, servelet data too.
     fn erase_data(&mut self, deletion: Deletion) -> Result<(), String> {
         let applet_id = deletion.applet_id().to_string();
         let job_id = documents::next_op_id();
@@ -863,8 +902,6 @@ impl Host {
         if !storage_worker::submit(job) {
             return Err(format!("Storage is busy; the stored data of {applet_id} was not erased"));
         }
-        servelets::erase_applet(&applet_id);
-        crate::store::erase(Some(&applet_id));
         self.forget_dirty(&applet_id, None);
         self.deletions.insert(job_id, deletion);
         Ok(())
@@ -885,6 +922,7 @@ impl Host {
                 let installed = erased
                     .map_err(|e| format!("The stored data of {applet_id} was not erased, so the new build was not installed: {e}"))
                     .and_then(|()| {
+                        self.erase_servelets(&applet_id);
                         self.out.push(ShellCommand::ForgetApplet { applet_id });
                         let (bundle, files) = Self::read_reviewed(&review)?;
                         self.install_bundle(&bundle, files, review.source, review.confirm)
@@ -903,6 +941,7 @@ impl Host {
                 let removed = erased
                     .map_err(|e| format!("The stored data of {applet_id} was not erased, so it was not removed: {e}"))
                     .and_then(|()| {
+                        self.erase_servelets(&applet_id);
                         self.out.push(ShellCommand::ForgetApplet { applet_id: applet_id.clone() });
                         self.applets.remove(&applet_id)
                     });
@@ -918,6 +957,7 @@ impl Host {
             Deletion::Clear { applet_id } => {
                 match erased {
                     Ok(()) => {
+                        self.erase_servelets(&applet_id);
                         let name = self.applets.entry(&applet_id).map_or(applet_id.clone(), |e| e.name);
                         let message = format!("{name}'s saved data was erased.");
                         self.out.push(ShellCommand::ShowInfo { applet_id: None, title: "Data cleared".into(), message });
