@@ -8,6 +8,13 @@
 //! applets that bundle the same build share one instance. Each request carries the requesting
 //! applet's id as its `caller`, so the servelet can keep each applet's data to that applet.
 //!
+//! The id comes from the applet's own bundle, so the host decides who may open the shared
+//! database: `members.json` beside it maps each member applet to the module SHA-256 it last ran.
+//! A member may open it with any build, so updates keep their data. Another applet joins only
+//! with the module a member runs now; the first applet to open a database without members joins,
+//! which also takes in a database from a version that kept no members. An applet that may not
+//! join gets its own database at `<servelets>/<applet>/<service>/`, and the host logs why.
+//!
 //! One worker thread, `genesis-servelet`, owns every running servelet. It opens one at its first
 //! request, compiles each module once, and answers a job with the JSON of a `ServiceResponse` or
 //! `ServiceFailed` shell event, which the shell relays back to `dispatch`, so a local reply
@@ -16,7 +23,7 @@
 //! Earlier versions kept a database per build at `_shared/<id>/<sha256>/`; the first use of an id
 //! moves the one of the running build, else the most recently changed, to `_shared/<id>/` and
 //! merges the others into it. Before that, each applet had its own database at
-//! `<servelets>/<applet>/<service>/`; an applet's first request merges it into the shared one. A
+//! `<servelets>/<applet>/<service>/`; a member's first request merges it into the shared one. A
 //! merge first opens both databases with the running module, so its migrations give them the same
 //! schema, then copies in one transaction every row the shared database lacks, table by table,
 //! drops copied rows whose parent row was not copied, and gives the rows of an `owner` column left
@@ -51,6 +58,8 @@ const SHARED: &str = "_shared";
 const DATABASE: &str = "data.sqlite3";
 /// Added to an old database file once its rows are in the shared one.
 const MERGED: &str = ".merged";
+/// The applets that may open a shared database, beside it: applet id to module SHA-256.
+const MEMBERS: &str = "members.json";
 /// The method of the host's erase request: the servelet deletes the caller's data. Applets cannot
 /// send it, because `services::route` takes only the HTTP methods.
 const ERASE: &str = "ERASE";
@@ -108,6 +117,8 @@ enum Message {
 
 struct Instance {
     servelet_ref: LocalServelet,
+    /// The shared database, or the own database of an applet that may not open it.
+    database: PathBuf,
     /// The applets that sent it requests since they last closed.
     users: BTreeSet<String>,
     servelet: Servelet,
@@ -148,6 +159,7 @@ pub fn start(root: PathBuf, sink: Arc<dyn EventSink>, logger: Arc<dyn Logger>) -
                 modules: Vec::new(),
                 prepared: BTreeSet::new(),
                 unmerged: BTreeSet::new(),
+                refused: BTreeSet::new(),
             };
             for message in receiver {
                 match message {
@@ -248,6 +260,8 @@ struct Worker {
     prepared: BTreeSet<String>,
     /// Old databases whose merge failed; they are tried again after a restart.
     unmerged: BTreeSet<PathBuf>,
+    /// Applet and servelet ids already logged as kept out of the shared database.
+    refused: BTreeSet<(String, String)>,
 }
 
 impl Worker {
@@ -257,8 +271,11 @@ impl Worker {
 
     fn handle(&mut self, job: &ServeletJob) -> ShellEvent {
         let started = Instant::now();
-        self.adopt_legacy(job);
-        let index = match self.instance(&job.servelet) {
+        let database = self.database(job);
+        if database == job.servelet.directory(&self.root).join(DATABASE) {
+            self.adopt_legacy(job);
+        }
+        let index = match self.instance(&job.servelet, &database) {
             Ok(index) => index,
             Err(failure) => {
                 self.log(Level::Error, &format!("{} for {}/{}: {failure}", job.servelet.name(), job.applet_id, job.service_id));
@@ -297,9 +314,57 @@ impl Worker {
         }
     }
 
-    /// The running instance of the servelet, opened when missing.
-    fn instance(&mut self, servelet: &LocalServelet) -> Result<usize, Failure> {
-        if let Some(index) = self.instances.iter().position(|i| i.servelet_ref.same(servelet)) {
+    /// The database the job's applet opens: the shared one when the applet is a member or may
+    /// join, else its own. See the module documentation.
+    fn database(&mut self, job: &ServeletJob) -> PathBuf {
+        let servelet = &job.servelet;
+        let directory = servelet.directory(&self.root);
+        let mut members = self.members(servelet).unwrap_or_default();
+        match members.get(&job.applet_id) {
+            Some(sha256) if *sha256 == servelet.sha256 => return directory.join(DATABASE),
+            // A member that changed its build, or an applet that joins.
+            Some(_) => {}
+            None if members.is_empty() || members.values().any(|sha256| *sha256 == servelet.sha256) => {}
+            None => {
+                if self.refused.insert((job.applet_id.clone(), servelet.id.clone())) {
+                    let builds = members.iter().map(|(applet, sha256)| format!("{applet}@{}", &sha256[..8.min(sha256.len())])).collect::<Vec<_>>();
+                    self.log(
+                        Level::Info,
+                        &format!(
+                            "{}: {} uses its own database, because the shared one admits only the modules its members run ({})",
+                            servelet.name(),
+                            job.applet_id,
+                            builds.join(", ")
+                        ),
+                    );
+                }
+                return self.root.join(&job.applet_id).join(&job.service_id).join(DATABASE);
+            }
+        }
+        members.insert(job.applet_id.clone(), servelet.sha256.clone());
+        if let Err(e) = write_members(&directory, &members) {
+            self.log(Level::Error, &format!("{}: cannot record {} as a member: {e}", servelet.name(), job.applet_id));
+        }
+        directory.join(DATABASE)
+    }
+
+    /// The members of the servelet's shared database; `None` when none are recorded, as for a new
+    /// database or one from a version that kept no members.
+    fn members(&self, servelet: &LocalServelet) -> Option<BTreeMap<String, String>> {
+        let file = servelet.directory(&self.root).join(MEMBERS);
+        let bytes = std::fs::read(&file).ok()?;
+        match serde_json::from_slice(&bytes) {
+            Ok(members) => Some(members),
+            Err(e) => {
+                self.log(Level::Error, &format!("{}: {} is not readable, so the next applet joins as the first member: {e}", servelet.name(), file.display()));
+                None
+            }
+        }
+    }
+
+    /// The running instance of the servelet on `database`, opened when missing.
+    fn instance(&mut self, servelet: &LocalServelet, database: &Path) -> Result<usize, Failure> {
+        if let Some(index) = self.instances.iter().position(|i| i.servelet_ref.same(servelet) && i.database == database) {
             let instance = self.instances.remove(index);
             self.instances.push(instance);
             return Ok(self.instances.len() - 1);
@@ -309,11 +374,12 @@ impl Worker {
             self.instances.remove(0);
         }
         let compiled = self.compiled(servelet)?;
-        let directory = servelet.directory(&self.root);
-        std::fs::create_dir_all(&directory)
-            .map_err(|e| Failure::Unavailable(format!("cannot create its data directory: {e}")))?;
-        let opened = Servelet::open_compiled(&compiled, &directory.join(DATABASE), Limits::default(), self.lines(servelet))?;
-        self.instances.push(Instance { servelet_ref: servelet.clone(), users: BTreeSet::new(), servelet: opened });
+        if let Some(directory) = database.parent() {
+            std::fs::create_dir_all(directory)
+                .map_err(|e| Failure::Unavailable(format!("cannot create its data directory: {e}")))?;
+        }
+        let opened = Servelet::open_compiled(&compiled, database, Limits::default(), self.lines(servelet))?;
+        self.instances.push(Instance { servelet_ref: servelet.clone(), database: database.to_path_buf(), users: BTreeSet::new(), servelet: opened });
         Ok(self.instances.len() - 1)
     }
 
@@ -449,12 +515,18 @@ impl Worker {
                 }
                 continue;
             }
+            // An applet that is not a member kept its data in its own database, deleted below.
+            let mut members = self.members(servelet);
+            if members.as_ref().is_some_and(|m| !m.contains_key(applet_id)) {
+                continue;
+            }
             self.prepare(servelet);
             if !directory.join(DATABASE).exists() {
                 continue;
             }
             let request = Request { method: ERASE.into(), path: "/".into(), body: None, caller: applet_id.into() };
-            let result = self.instance(servelet).and_then(|index| {
+            let database = directory.join(DATABASE);
+            let result = self.instance(servelet, &database).and_then(|index| {
                 let result = self.instances[index].servelet.handle(&request);
                 if self.instances[index].users.is_empty() || result.is_err() {
                     self.instances.remove(index);
@@ -471,6 +543,13 @@ impl Worker {
                 ),
                 Err(failure) => self.log(Level::Error, &format!("{}: kept the data of {applet_id}: {failure}", servelet.name())),
             }
+            let Some(members) = members.as_mut() else { continue };
+            members.remove(applet_id);
+            if members.is_empty() {
+                self.retire(servelet);
+            } else if let Err(e) = write_members(&directory, members) {
+                self.log(Level::Error, &format!("{}: cannot remove {applet_id} from its members: {e}", servelet.name()));
+            }
         }
         if let Err(e) = remove_dir(&self.root.join(applet_id)) {
             self.log(Level::Error, &format!("cannot delete the old servelet databases of {applet_id}: {e}"));
@@ -483,6 +562,15 @@ impl Worker {
             self.log(Level::Error, &format!("{}: cannot delete its database: {e}", servelet.name()));
         }
     }
+}
+
+/// Replaces the members record in `directory`.
+fn write_members(directory: &Path, members: &BTreeMap<String, String>) -> Result<(), String> {
+    std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec(members).map_err(|e| e.to_string())?;
+    let partial = directory.join(format!("{MEMBERS}.partial"));
+    std::fs::write(&partial, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&partial, directory.join(MEMBERS)).map_err(|e| e.to_string())
 }
 
 /// Moves `data.sqlite3` and its journal files from one folder to another.

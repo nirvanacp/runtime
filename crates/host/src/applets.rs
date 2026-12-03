@@ -535,7 +535,7 @@ fn local_servelet(directory: &Path, service_id: &str, hashes: &BTreeMap<&str, &s
     if !path.is_file() {
         return Err("servelet.wasm is missing".into());
     }
-    // The id and the hash name the servelet's shared data directory.
+    // The id names the shared database; the hash decides whether this applet may join it.
     let id = text("id").filter(|id| crate::imports::is_id(id)).ok_or("servelet.json has no valid id")?;
     if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
         return Err("servelet.json has an invalid sha256".into());
