@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { checkLayout, ensureFramework, importLet, root } from "./workspace.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// The Let checkout that genesis.workspace.json names; it brings the framework and its build tools.
+const { letDirectory } = checkLayout({ requireApplets: false });
 
 // Subprocesses use argument arrays; a build never installs dependencies.
 function run(executable, args, env = {}, capture = false) {
@@ -46,13 +47,14 @@ async function requireFile(filename, message) {
   try { await access(filename); } catch { throw new Error(message); }
 }
 
-// Builds the platform packages in dependency order: core, then the SDK that applets bundle.
+// Builds Let's framework packages in dependency order: core, then the SDK that applets bundle.
 async function check() {
   if (process.versions.node !== "24.15.0") throw new Error("Use Node 24.15.0: nvm install && nvm use, or set genesis.node in android/local.properties");
-  await requireFile(path.join(root, "node_modules/typescript/lib/tsc.js"), "Missing npm dependencies. Run npm ci from the repository root.");
-  run(process.execPath, ["node_modules/typescript/lib/tsc.js", "-p", "let/packages/core/tsconfig.json"]);
-  run(process.execPath, ["let/packages/sdk/build.mjs"]);
-  run(process.execPath, ["node_modules/typescript/lib/tsc.js", "-p", "let/packages/sdk/tsconfig.json"]);
+  const tsc = path.join(letDirectory, "node_modules/typescript/lib/tsc.js");
+  await requireFile(tsc, `Missing Let's npm dependencies. Run npm ci in ${letDirectory}.`);
+  run(process.execPath, [tsc, "-p", path.join(letDirectory, "packages/core/tsconfig.json")]);
+  run(process.execPath, [path.join(letDirectory, "packages/sdk/build.mjs")]);
+  run(process.execPath, [tsc, "-p", path.join(letDirectory, "packages/sdk/tsconfig.json")]);
 }
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -98,7 +100,7 @@ async function downloadRelease({ id, release }) {
 
 // Fails unless the bundle and record bytes are the pinned release of this applet.
 async function checkRelease(id, release, bundleBytes, recordBytes) {
-  const { validateReleaseRecord } = await import("@nirvanacp/core");
+  const { validateReleaseRecord } = await importLet("packages/core/dist/index.js");
   const failure = `${id} release ${release.tag} from ${release.repository}`;
   const actual = sha256(bundleBytes);
   if (actual !== release.sha256) throw new Error(`${failure}: the bundle's SHA-256 is ${actual}, but genesis.packages.json pins ${release.sha256}`);
@@ -123,18 +125,17 @@ function bundleIcon({ bundle: { manifest }, entries }) {
 // Where an applet's bundle comes from. A release or developer build always uses the published release; a debug
 // build uses the source directory when there is one, and the published release otherwise.
 // assets() has already refused an applet the variant cannot bundle.
-let frameworkReady = false;
 async function resolveApplet({ id, drawer, release, base, manifest }) {
   if (published || !base) {
     const downloaded = await downloadRelease({ id, release });
     console.log(`${id}: published release ${downloaded.version} (${release.tag}${downloaded.cached ? ", cached" : ", downloaded"})`);
     return { manifest: downloaded.bundle.bundle.manifest, drawer, bundleFile: downloaded.bundleFile, recordFile: downloaded.recordFile, icon: bundleIcon(downloaded.bundle) };
   }
-  // The applets directory is its own npm workspace: its node_modules holds the SDK and React,
-  // which a source build takes from this checkout's framework, reinstalled when it changed.
-  if (!frameworkReady) { (await import("./workspace.mjs")).ensureFramework(); frameworkReady = true; }
-  const { buildApplet } = await import("../let/packages/applet-tools/src/build.mjs");
-  const { containedFile } = await import("../let/packages/applet-tools/src/manifest.mjs");
+  // The applet repository's node_modules holds the SDK and React, which a source build takes from
+  // the workspace's Let checkout, reinstalled when the framework files changed.
+  await ensureFramework(base);
+  const { buildApplet } = await importLet("packages/applet-tools/src/build.mjs");
+  const { containedFile } = await importLet("packages/applet-tools/src/manifest.mjs");
   const built = await buildApplet(base, path.join(intermediates, "bundles", manifest.id), { debug: variant === "debug" });
   console.log(`${manifest.id}: built from source`);
   const icon = manifest.shell?.icon ? await readFile(await containedFile(base, manifest.shell.icon)) : null;
@@ -144,7 +145,7 @@ async function resolveApplet({ id, drawer, release, base, manifest }) {
 // Each selected applet becomes assets/bundles/applet-<id>.bundle.json, which the shell stages on
 // the first launch after an install or update. A published release also brings its record.
 async function assets() {
-  // The applet tools import @nirvanacp/core, which check() has just built.
+  // Let's applet tools import @nirvanacp/core, which check() has just built.
   const { readPackages, requireSource } = await import("./check-packages.mjs");
   const output = path.join(generated, "assets");
   await rm(output, { recursive: true, force: true });

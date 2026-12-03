@@ -1,221 +1,144 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG = 'genesis.workspace.json';
-// The applets directory itself, or a link to it when genesis.workspace.json names another place.
-// The applets directory is its own npm workspace with its own node_modules.
-const ENTRY = path.join(root, 'applets');
+const DEFAULTS = { let: '../let', applets: '../applets' };
+// Folders the applet finder never enters: they hold dependencies, build output, kit copies,
+// servelets or kept history, never an applet of their own.
+const SKIP = new Set(['node_modules', 'dist', 'build', 'published', 'let', 'legacy', 'servelets', 'target']);
+const DEPTH = 6;
 const help = `Usage: npm run workspace -- <command>   (or node tools/workspace.mjs <command>)
 
-  path [applets|let|servelets]
+  path [let|applets]
           print a directory named in ${CONFIG} (default applets)
-  setup   clone the applets and Let repositories when they are missing, create an empty
-          servelets repository when it is missing and has no remote, then sync; after
-          cloning the applets, run npm ci in them when they have a package-lock.json
-  sync    when the applets directory is elsewhere, link applets/ to it
-  check   fail unless the workspace matches ${CONFIG}
-  link-framework
-          install a copy of this checkout's let/packages/* into the applets' node_modules,
-          so the applets build against the local framework instead of the npm registry
-          copy; a debug build runs it by itself whenever the framework changed
-  unlink-framework
-          run npm ci in the applets directory, back to the registry copy
+  applets print every applet the finder sees in the applets folder: id and directory
+  repositories
+          print the runtime, Let and every git repository in the applets folder
+  check   fail unless Let and the applets folder are where ${CONFIG} says and no two
+          applets share an id
+  typecheck
+          build and typecheck the Let packages in the Let checkout
 
-Run npm ci at the Genesis root after setup.`;
-const NESTED = ['let', 'servelets'];
-const FRAMEWORK = ['core', 'sdk', 'applet-tools', 'servelet-tools'];
-// Written by link-framework into the applets' node_modules: the fingerprint of the framework it
-// installed. npm ci deletes node_modules, and with it this file.
-const FRAMEWORK_STAMP = path.join('node_modules', '.let-framework.json');
+The workspace is a folder that holds runtime/, let/ and applets/ side by side, each its own
+repository; the applets folder holds applet repositories at any depth.`;
 
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function isDirectory(file) {
+  try { return statSync(file).isDirectory(); } catch { return false; }
+}
+
 /**
- * The applets location from `genesis.workspace.json`. `directory` is relative to the Genesis
- * root or absolute; `repository` is the git remote that `setup` clones.
+ * The Let checkout and the applets folder from `genesis.workspace.json`. Each `directory` is
+ * relative to the runtime root or absolute; the defaults are the runtime's siblings.
  */
 export function readWorkspace() {
-  const config = JSON.parse(readFileSync(path.join(root, CONFIG), 'utf8'));
-  const { directory, repository } = config.applets ?? {};
-  requireValue(typeof directory === 'string' && directory.trim(), `${CONFIG}: applets.directory must be a relative or absolute path`);
-  requireValue(repository === undefined || typeof repository === 'string' && repository.trim(), `${CONFIG}: applets.repository must be a git remote URL`);
-  const appletsDirectory = path.resolve(root, directory);
-  const relative = path.relative(root, appletsDirectory);
-  requireValue(relative !== '', `${CONFIG}: applets.directory must not be the Genesis root`);
-  const inside = !leavesRoot(relative);
-  return { appletsDirectory, repository, inside, linked: appletsDirectory !== ENTRY, ...readNested(config) };
-}
-
-/**
- * The Let framework and servelets directories. Each sits inside the Genesis root as its own
- * repository; `repository` is the remote that `setup` clones, absent for a local-only one.
- */
-function readNested(config) {
-  const nested = {};
-  for (const name of NESTED) {
-    const { directory = name, repository } = config[name] ?? {};
-    requireValue(typeof directory === 'string' && directory.trim(), `${CONFIG}: ${name}.directory must be a relative path`);
-    requireValue(repository === undefined || typeof repository === 'string' && repository.trim(), `${CONFIG}: ${name}.repository must be a git remote URL`);
-    const location = path.resolve(root, directory);
-    const relative = path.relative(root, location);
-    requireValue(relative !== '' && !leavesRoot(relative), `${CONFIG}: ${name}.directory must be inside the Genesis root`);
-    nested[name] = { directory: location, repository };
+  const config = existsSync(path.join(root, CONFIG)) ? JSON.parse(readFileSync(path.join(root, CONFIG), 'utf8')) : {};
+  const directories = {};
+  for (const name of Object.keys(DEFAULTS)) {
+    const { directory = DEFAULTS[name] } = config[name] ?? {};
+    requireValue(typeof directory === 'string' && directory.trim(), `${CONFIG}: ${name}.directory must be a relative or absolute path`);
+    directories[name] = path.resolve(root, directory);
   }
-  return nested;
+  return { letDirectory: directories.let, appletsDirectory: directories.applets };
 }
 
-function leavesRoot(relative) {
-  return relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
-}
-
-function realpathOrNull(file) {
-  try { return realpathSync(file); } catch { return null; }
-}
-
-function isLink(file) {
-  try { return lstatSync(file).isSymbolicLink(); } catch { return false; }
-}
-
-// git check-ignore exits 1 for a path it does not ignore. Any other failure means the root is
-// not a git checkout (a source archive) or git is missing; there is nothing to protect then.
-function ignoredByRoot(file) {
-  const result = spawnSync('git', ['-C', root, 'check-ignore', '-q', '--no-index', path.relative(root, file)], { shell: false });
-  return result.status !== 1;
+/** Imports a module of the Let checkout, such as `packages/applet-tools/src/manifest.mjs`. */
+export async function importLet(file) {
+  return import(pathToFileURL(path.join(readWorkspace().letDirectory, file)).href);
 }
 
 /**
- * Fails with the command that repairs the first difference between the workspace and its config.
- * With `requireApplets: false`, a missing applets directory is accepted: a release checkout has
- * only Genesis and Let, and its bundled applets come from their published releases.
+ * Every applet in the applets folder, as a map from applet id to its real directory. An applet is
+ * a folder with `applet.json`; the finder does not look inside it. Repositories may nest folders
+ * up to ${DEPTH} levels deep. Two folders with one id is an error that names both.
+ */
+export function findApplets(appletsDirectory = readWorkspace().appletsDirectory) {
+  const applets = new Map();
+  if (!existsSync(appletsDirectory)) return applets;
+  const visit = (directory, depth) => {
+    if (existsSync(path.join(directory, 'applet.json'))) {
+      let id;
+      try { id = JSON.parse(readFileSync(path.join(directory, 'applet.json'), 'utf8')).id; }
+      catch (error) { throw new Error(`Cannot read ${path.join(directory, 'applet.json')}: ${error.message}`); }
+      requireValue(typeof id === 'string' && id, `${path.join(directory, 'applet.json')} names no applet id`);
+      const real = realpathSync(directory);
+      requireValue(!applets.has(id) || applets.get(id) === real, `Two applets have the id ${id}: ${applets.get(id)} and ${real}. Keep one of them in ${appletsDirectory}.`);
+      applets.set(id, real);
+      return;
+    }
+    if (depth === DEPTH) return;
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || SKIP.has(entry.name)) continue;
+      // A linked folder counts too, so an applets folder can link to a checkout elsewhere.
+      const child = path.join(directory, entry.name);
+      if (entry.isDirectory() || entry.isSymbolicLink() && isDirectory(child)) visit(child, depth + 1);
+    }
+  };
+  visit(appletsDirectory, 0);
+  return applets;
+}
+
+/** The root of every git repository in the applets folder, up to ${DEPTH} levels deep. */
+function appletRepositories(appletsDirectory) {
+  const repositories = [];
+  if (!existsSync(appletsDirectory)) return repositories;
+  const visit = (directory, depth) => {
+    if (existsSync(path.join(directory, '.git'))) repositories.push(directory);
+    if (depth === DEPTH) return;
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || SKIP.has(entry.name)) continue;
+      visit(path.join(directory, entry.name), depth + 1);
+    }
+  };
+  visit(appletsDirectory, 0);
+  return repositories;
+}
+
+/** The runtime, the Let checkout and every applet repository, each once. */
+export function repositories() {
+  const { letDirectory, appletsDirectory } = readWorkspace();
+  return [root, letDirectory, ...appletRepositories(appletsDirectory)].filter(directory => existsSync(path.join(directory, '.git')));
+}
+
+/**
+ * Fails with what to fix when Let or the applets folder is missing or two applets share an id.
+ * With `requireApplets: false`, a missing applets folder is accepted: a release checkout has only
+ * the runtime and Let, and its bundled applets come from their published releases.
  */
 export function checkLayout({ requireApplets = true } = {}) {
   const workspace = readWorkspace();
-  const { appletsDirectory, inside, linked } = workspace;
-  const { workspaces } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
-  requireValue(Array.isArray(workspaces) && workspaces.includes('let/packages/*'), 'package.json workspaces must include let/packages/*');
-  requireValue(existsSync(path.join(workspace.let.directory, 'packages')), `Missing Let framework in ${workspace.let.directory}. Run npm run workspace -- setup, then npm install.`);
-  for (const name of NESTED) {
-    const { directory } = workspace[name];
-    requireValue(ignoredByRoot(directory), `Add /${path.relative(root, directory).split(path.sep).join('/')} to .gitignore: the ${name} directory is its own repository.`);
-  }
-  if (!requireApplets && !existsSync(appletsDirectory) && !existsSync(ENTRY)) return workspace;
-  requireValue(existsSync(appletsDirectory), `Missing applets directory ${appletsDirectory}. Run npm run workspace -- setup.`);
-  requireValue(realpathOrNull(ENTRY) === realpathSync(appletsDirectory), `applets/ does not lead to ${appletsDirectory}. Run npm run workspace -- sync.`);
-  requireValue(ignoredByRoot(ENTRY), 'Add /applets to .gitignore: the applets directory is its own repository.');
-  if (linked && inside) requireValue(ignoredByRoot(appletsDirectory), `Add /${path.relative(root, appletsDirectory).split(path.sep).join('/')}/ to .gitignore: the applets directory is its own repository.`);
-  return workspace;
+  const { letDirectory, appletsDirectory } = workspace;
+  requireValue(existsSync(path.join(letDirectory, 'packages')), `Missing the Let framework in ${letDirectory}. Clone nirvanacp/let there, or set let.directory in ${CONFIG}.`);
+  requireValue(!requireApplets || existsSync(appletsDirectory), `Missing the applets folder ${appletsDirectory}. Create it and clone applet repositories into it, or set applets.directory in ${CONFIG}.`);
+  return { ...workspace, applets: findApplets(appletsDirectory) };
 }
 
-function sync() {
-  const { appletsDirectory, linked } = readWorkspace();
-  requireValue(existsSync(appletsDirectory), `Missing applets directory ${appletsDirectory}. Run npm run workspace -- setup.`);
-  if (linked && realpathOrNull(ENTRY) !== realpathSync(appletsDirectory)) {
-    requireValue(!existsSync(ENTRY) || isLink(ENTRY), `applets/ is a directory, not a link. Move it to ${appletsDirectory} or set applets.directory to "applets".`);
-    if (isLink(ENTRY)) rmSync(ENTRY);
-    symlinkSync(appletsDirectory, ENTRY, 'dir');
-    console.log(`Linked applets/ to ${appletsDirectory}`);
+/** The folder whose node_modules serves an applet: the nearest one up to the applets folder with a package.json. */
+function packageRoot(base, appletsDirectory) {
+  const top = realpathSync(appletsDirectory);
+  for (let directory = base; directory.startsWith(top); directory = path.dirname(directory)) {
+    if (existsSync(path.join(directory, 'package.json'))) return directory;
+    if (directory === top) break;
   }
-  checkLayout();
-  console.log(`Workspace matches ${CONFIG}.`);
-}
-
-function setup() {
-  const { appletsDirectory, repository, let: framework, servelets } = readWorkspace();
-  if (!existsSync(framework.directory)) {
-    requireValue(framework.repository, `${CONFIG}: set let.repository to clone the Let framework`);
-    const result = spawnSync('git', ['clone', framework.repository, framework.directory], { stdio: 'inherit', shell: false });
-    requireValue(!result.error && result.status === 0, `git clone ${framework.repository} failed`);
-  }
-  if (!existsSync(servelets.directory)) {
-    const result = servelets.repository
-      ? spawnSync('git', ['clone', servelets.repository, servelets.directory], { stdio: 'inherit', shell: false })
-      : spawnSync('git', ['init', '-b', 'main', servelets.directory], { stdio: 'inherit', shell: false });
-    requireValue(!result.error && result.status === 0, `Could not create ${servelets.directory}`);
-  }
-  if (existsSync(appletsDirectory)) console.log(`Applets directory exists: ${appletsDirectory}`);
-  else {
-    requireValue(repository, `${CONFIG}: set applets.repository to clone the applets directory`);
-    const result = spawnSync('git', ['clone', repository, appletsDirectory], { stdio: 'inherit', shell: false });
-    requireValue(!result.error && result.status === 0, `git clone ${repository} failed`);
-    if (existsSync(path.join(appletsDirectory, 'package-lock.json'))) npm(appletsDirectory, ['ci']);
-    else console.log(`${appletsDirectory} has no package-lock.json yet; the first debug build installs this checkout's Let packages into it.`);
-  }
-  sync();
-  console.log('Run npm ci at the Genesis root to install the Let packages.');
-}
-
-function npm(directory, args) {
-  console.log(`${directory}: npm ${args.join(' ')}`);
-  const result = spawnSync('npm', args, { cwd: directory, stdio: 'inherit', shell: false });
-  requireValue(!result.error && result.status === 0, `npm ${args.join(' ')} failed in ${directory}`);
-}
-
-// Installs this checkout's framework into the applets the way the registry would: npm pack runs each
-// package's prepack step (builds, the servelet tools' Go library and templates) and the applets
-// install the tarballs. A copy, not a link: a linked SDK would resolve React from the Genesis root,
-// a second copy beside the applets' own, and hooks would fail. --no-save keeps the applets'
-// package.json and lockfile on the registry versions. A debug build runs it again when the
-// framework changed (ensureFramework).
-function linkFramework() {
-  const { appletsDirectory, let: framework } = readWorkspace();
-  requireValue(existsSync(appletsDirectory), `Missing applets directory ${appletsDirectory}. Run npm run workspace -- setup.`);
-  const fingerprint = frameworkFingerprint(framework.directory);
-  const packed = mkdtempSync(path.join(tmpdir(), 'genesis-framework-'));
-  try {
-    for (const name of FRAMEWORK) npm(path.join(framework.directory, 'packages', name), ['pack', '--pack-destination', packed]);
-    npm(appletsDirectory, ['install', '--no-save', ...readdirSync(packed).map(file => path.join(packed, file))]);
-  } finally {
-    rmSync(packed, { recursive: true, force: true });
-  }
-  if (fingerprint) writeFileSync(path.join(appletsDirectory, FRAMEWORK_STAMP), `${JSON.stringify({ fingerprint })}\n`);
-  console.log('The applets use the local Let packages. npm run workspace -- unlink-framework restores the registry copy.');
+  return null;
 }
 
 /**
- * A SHA-256 over the path and content of every file git lists in the framework packages, tracked
- * or untracked but not ignored, so build output and node_modules do not count. Null when the Let
- * directory is not a git checkout; the framework then counts as changed on every build.
+ * Makes the node_modules that serves the applet at `base` hold this workspace's Let framework, for
+ * a debug build from applet source: Let's link-framework script reinstalls it when the copy there
+ * is missing or came from other framework files, or from the registry.
  */
-function frameworkFingerprint(letDirectory) {
-  const packages = FRAMEWORK.map(name => `packages/${name}`);
-  const result = spawnSync('git', ['-C', letDirectory, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...packages], { shell: false, maxBuffer: 64 * 1024 * 1024 });
-  if (result.error || result.status !== 0) return null;
-  const hash = createHash('sha256');
-  for (const file of result.stdout.toString('utf8').split('\0').filter(Boolean).sort()) {
-    const full = path.join(letDirectory, file);
-    if (!existsSync(full)) continue;
-    hash.update(`${file}\0`).update(readFileSync(full)).update('\0');
-  }
-  return hash.digest('hex');
-}
-
-/**
- * Makes the applets' node_modules hold this checkout's framework, for a debug build from applet
- * source: runs link-framework when the copy there is missing or was installed from other framework
- * files, or from the registry. Without this, a debug build bundles whatever SDK was installed last.
- */
-export function ensureFramework() {
-  const { appletsDirectory, let: framework } = readWorkspace();
-  const fingerprint = frameworkFingerprint(framework.directory);
-  let installed = null;
-  try { installed = JSON.parse(readFileSync(path.join(appletsDirectory, FRAMEWORK_STAMP), 'utf8')).fingerprint; } catch {}
-  if (fingerprint && installed === fingerprint) return;
-  console.log(`The applets' Let packages differ from ${framework.directory}; installing this checkout's copy.`);
-  linkFramework();
-}
-
-function unlinkFramework() {
+export async function ensureFramework(base) {
   const { appletsDirectory } = readWorkspace();
-  requireValue(existsSync(appletsDirectory), `Missing applets directory ${appletsDirectory}. Run npm run workspace -- setup.`);
-  requireValue(existsSync(path.join(appletsDirectory, 'package-lock.json')), `${appletsDirectory} has no package-lock.json to install the registry copy from.`);
-  npm(appletsDirectory, ['ci']);
+  const directory = packageRoot(base, appletsDirectory);
+  requireValue(directory, `${base} has no package.json between it and ${appletsDirectory}`);
+  (await importLet('scripts/link-framework.mjs')).ensureFramework(directory);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -223,15 +146,21 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     if (command === 'path') {
       const name = process.argv[3] ?? 'applets';
-      const workspace = readWorkspace();
-      requireValue(name === 'applets' || NESTED.includes(name), `Unknown directory ${name}; use applets, let or servelets`);
-      console.log(name === 'applets' ? workspace.appletsDirectory : workspace[name].directory);
+      requireValue(name === 'applets' || name === 'let', `Unknown directory ${name}; use let or applets`);
+      const { letDirectory, appletsDirectory } = readWorkspace();
+      console.log(name === 'let' ? letDirectory : appletsDirectory);
     }
-    else if (command === 'setup') setup();
-    else if (command === 'sync') sync();
-    else if (command === 'check') { checkLayout(); console.log(`Workspace matches ${CONFIG}.`); }
-    else if (command === 'link-framework') linkFramework();
-    else if (command === 'unlink-framework') unlinkFramework();
+    else if (command === 'applets') for (const [id, directory] of [...findApplets()].sort()) console.log(`${id}\t${directory}`);
+    else if (command === 'repositories') for (const directory of repositories()) console.log(directory);
+    else if (command === 'check') {
+      const { letDirectory, appletsDirectory, applets } = checkLayout();
+      console.log(`Workspace matches ${CONFIG}: Let in ${letDirectory}, ${applets.size} applets in ${appletsDirectory} (${[...applets.keys()].sort().join(', ') || 'none'}).`);
+    }
+    else if (command === 'typecheck') {
+      const { letDirectory } = checkLayout({ requireApplets: false });
+      const result = spawnSync('npm', ['run', 'typecheck'], { cwd: letDirectory, stdio: 'inherit', shell: false });
+      requireValue(!result.error && result.status === 0, `npm run typecheck failed in ${letDirectory}`);
+    }
     else { console.log(help); if (command !== '--help') process.exitCode = 1; }
   } catch (error) {
     console.error(error.message);

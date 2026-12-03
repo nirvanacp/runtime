@@ -1,19 +1,19 @@
-import { readFile, realpath } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readApplet, requireValue, safePath } from '../let/packages/applet-tools/src/manifest.mjs';
-import { appletCompat, formatMismatches } from '../let/packages/applet-tools/src/compat.mjs';
-import { checkLayout, readWorkspace } from './workspace.mjs';
-export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { checkLayout, findApplets, importLet, readWorkspace, root } from './workspace.mjs';
 
-const PACKAGES = ['let/packages/core', 'let/packages/sdk', 'let/packages/applet-tools', 'let/packages/servelet-tools'];
+// The applet tools of the Let checkout that genesis.workspace.json names.
+const { readApplet, requireValue } = await importLet('packages/applet-tools/src/manifest.mjs');
+const { appletCompat, formatMismatches } = await importLet('packages/applet-tools/src/compat.mjs');
+const PACKAGES = ['packages/core', 'packages/sdk', 'packages/applet-tools', 'packages/servelet-tools'];
 
-/** `COMPAT` and `FRAMEWORK_VERSION` as written in `let/packages/core/src/compat.ts`. */
+/** `COMPAT` and `FRAMEWORK_VERSION` as written in Let's `packages/core/src/compat.ts`. */
 async function typescriptTable() {
-  const source = await readFile(path.join(root, 'let/packages/core/src/compat.ts'), 'utf8');
+  const source = await readFile(path.join(readWorkspace().letDirectory, 'packages/core/src/compat.ts'), 'utf8');
   const body = source.match(/export const COMPAT = \{([^}]*)\}/)?.[1];
   const framework = source.match(/export const FRAMEWORK_VERSION = "([^"]+)"/)?.[1];
-  requireValue(body && framework, 'let/packages/core/src/compat.ts must define COMPAT and FRAMEWORK_VERSION');
+  requireValue(body && framework, 'Let\'s packages/core/src/compat.ts must define COMPAT and FRAMEWORK_VERSION');
   const table = {};
   for (const [, name, value] of body.matchAll(/^\s*([A-Za-z]+):\s*(\d+),/gm)) table[name] = Number(value);
   return { table, framework };
@@ -47,7 +47,7 @@ export async function checkCompatMirror() {
 export async function checkFrameworkVersions(framework) {
   const problems = [];
   for (const directory of PACKAGES) {
-    const json = JSON.parse(await readFile(path.join(root, directory, 'package.json'), 'utf8'));
+    const json = JSON.parse(await readFile(path.join(readWorkspace().letDirectory, directory, 'package.json'), 'utf8'));
     if (json.version !== framework) problems.push(`  ${json.name} version ${json.version}, expected ${framework}`);
     for (const [name, range] of Object.entries({ ...json.dependencies, ...json.devDependencies, ...json.peerDependencies })) {
       if (name.startsWith('@nirvanacp/') && range !== framework) problems.push(`  ${json.name} depends on ${name} ${range}, expected ${framework}`);
@@ -71,8 +71,7 @@ function releaseEntry(release) {
 }
 
 /**
- * One `genesis.packages.json` entry: an applet directory name, or `{ id, drawer, release }` where
- * `id` is the directory name, `drawer: true` gives the bundled applet an app drawer entry and
+ * One `genesis.packages.json` entry: an applet id, or `{ id, drawer, release }` where `drawer: true` gives the bundled applet an app drawer entry and
  * `release` names its published GitHub release. An entry without `release` is source only.
  */
 function selectionEntry(entry) {
@@ -84,31 +83,22 @@ function selectionEntry(entry) {
 }
 
 /**
- * The selected applets from `genesis.packages.json`: each one's id, drawer choice and release,
- * `directory`, where its source belongs inside the applets directory that `genesis.workspace.json`
- * names, and `base`, that directory's real path, or null when it, or the whole applets directory,
- * is missing.
+ * The selected applets from `genesis.packages.json`: each one's id, drawer choice and release, and
+ * `base`, the real path of the applet with that id in the applets folder that
+ * `genesis.workspace.json` names, or null when the folder has no such applet or is missing.
  */
 async function readSelection(packagesIndex) {
   const selection = JSON.parse(await readFile(path.join(root, 'genesis.packages.json'), 'utf8'));
   requireValue(selection.schemaVersion === packagesIndex && Array.isArray(selection.applets), 'Invalid bundle selection');
   const entries = selection.applets.map(selectionEntry);
   requireValue(new Set(entries.map(e => e.id)).size === entries.length, 'Invalid bundle selection');
-  const { appletsDirectory } = readWorkspace();
-  const applets = await realpath(appletsDirectory).catch(() => null);
-  const selected = [];
-  for (const entry of entries) {
-    requireValue(safePath(entry.id), 'Invalid selected directory');
-    const base = applets && await realpath(path.join(applets, entry.id)).catch(() => null);
-    requireValue(!base || base.startsWith(applets + path.sep), 'Selected applet escapes the applets directory');
-    selected.push({ ...entry, directory: path.join(appletsDirectory, entry.id), base });
-  }
-  return selected;
+  const applets = findApplets();
+  return entries.map(entry => ({ ...entry, base: applets.get(entry.id) ?? null }));
 }
 
 /** Fails for a selected applet that has neither its source directory nor a published release. */
-export function requireSource({ id, release, base, directory }) {
-  requireValue(base || release, `Selected applet ${id} has no source directory ${directory} and names no published release. Run npm run workspace -- setup, or pin its release in genesis.packages.json.`);
+export function requireSource({ id, release, base }) {
+  requireValue(base || release, `Selected applet ${id} is not in the applets folder ${readWorkspace().appletsDirectory} and names no published release. Clone its repository there, or pin its release in genesis.packages.json.`);
 }
 
 /**

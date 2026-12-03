@@ -17,18 +17,3 @@ build/
 .build-lock
 .build-stamp
 /packages/applet-tools/kit/
-
-# Applets directory named in genesis.workspace.json (separate repository)
-/applets
-
-# Let framework (separate repository)
-/let
-
-# Servelets directory (separate repository)
-/servelets
-
-# Xlet applet (separate repository)
-/xlet
-
-# Private developer workspace (separate repository, maintainers only)
-/.developer/

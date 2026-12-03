@@ -3,22 +3,15 @@
   "version": "0.2.0",
   "license": "MIT",
   "private": true,
-  "workspaces": [
-    "let/packages/*"
-  ],
   "engines": {
     "node": "24.15.0",
     "npm": "11.14.1"
   },
   "packageManager": "npm@11.14.1",
   "scripts": {
-    "typecheck": "npm run build -w let/packages/core && node let/packages/sdk/build.mjs && npm run typecheck --workspaces",
+    "typecheck": "node tools/workspace.mjs typecheck",
     "check:packages": "node tools/check-packages.mjs",
     "workspace": "node tools/workspace.mjs",
     "build": "node tools/build.mjs --stage all --variant debug"
-  },
-  "devDependencies": {
-    "typescript": "7.0.2",
-    "esbuild": "0.28.2"
   }
 }
