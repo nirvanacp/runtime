@@ -15,6 +15,9 @@
 //! are first opened does not matter; the first applet to open a database without members joins,
 //! which also takes in a database from a version that kept no members. An applet that may not
 //! join gets its own database at `<servelets>/<applet>/<service>/`, and the host logs why.
+//! Known limit of 0.3.0: a member is trusted with any later build, so an applet that joined with
+//! the genuine module can update to another one and read every member's rows. Binding membership
+//! to the publisher closes this; until then a bundle may not use one servelet id twice.
 //!
 //! One worker thread, `genesis-servelet`, owns every running servelet. It opens one at its first
 //! request, compiles each module once, and answers a job with the JSON of a `ServiceResponse` or

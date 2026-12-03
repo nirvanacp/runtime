@@ -514,9 +514,21 @@ pub fn capabilities(manifest: &Manifest) -> ReleaseCapabilities {
 fn local_servelets(directory: &Path, bundle: &Bundle) -> LocalServelets {
     let hashes: BTreeMap<&str, &str> = bundle.files.iter().map(|f| (f.path.as_str(), f.sha256.as_str())).collect();
     let declared = bundle.manifest.capabilities.services.iter().flatten();
+    let mut ids = BTreeSet::new();
     declared
         .filter(|service| hashes.contains_key(format!("servelets/{}/servelet.json", service.id).as_str()))
-        .map(|service| (service.id.clone(), local_servelet(directory, &service.id, &hashes)))
+        .map(|service| {
+            // Two services with one servelet id would let a second module open the database the
+            // first one joined, so only the first runs.
+            let servelet = local_servelet(directory, &service.id, &hashes).and_then(|servelet| {
+                if ids.insert(servelet.id.clone()) {
+                    Ok(servelet)
+                } else {
+                    Err(format!("another service of this applet already bundles servelet {}", servelet.id))
+                }
+            });
+            (service.id.clone(), servelet)
+        })
         .collect()
 }
 
