@@ -91,6 +91,14 @@ final class Shell implements Views.Listener, Ui.Actions {
     private final Views.PopupSheet popupSheet;
     private final WebsiteBar bar;
     private final View menu, barrier;
+    /** The website bar with the revealed context or popup: the layer that slides up on reveal and fades on cover. */
+    private final LinearLayout website;
+    /** Lands the running reveal or cover motion in its final state, or null when none runs. */
+    private Runnable motionEnd;
+    /** Changes with every motion, so a late callback of an ended one does nothing. */
+    private int motionToken;
+    /** The cover's fade has begun. */
+    private boolean fading;
     private final Ui ui;
     private final Home home;
     private final AddFlow addFlow;
@@ -187,7 +195,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         splash = new Splash(activity, tokens);
         applet.addView(splash, new FrameLayout.LayoutParams(-1, -1));
         // A revealed context sits below the website bar, which grows with the font size; the Genesis button stays on top of both.
-        LinearLayout website = new LinearLayout(activity);
+        website = new LinearLayout(activity);
         website.setOrientation(LinearLayout.VERTICAL);
         bar = new WebsiteBar(activity, tokens, () -> { if (!closePopup()) owner.send(GenesisRuntime.windowEvent("websiteDone", window)); });
         bar.setOnUpdate(manage::updates);
@@ -299,6 +307,8 @@ final class Shell implements Views.Listener, Ui.Actions {
     void destroyView(JSONObject ref) {
         Views.Page page = pages.remove(key(ref));
         if (page == null) return;
+        // A page still moving in or out lands first.
+        if (motionEnd != null && page.tab.view().getParent() == revealed) finishMotion();
         if (DebugLog.any) {
             page.tab.logConsoleCounts();
             DebugLog.log(ref.optString("appletId"), "view.destroy", "role", ref.optString("role"));
@@ -408,14 +418,21 @@ final class Shell implements Views.Listener, Ui.Actions {
     private final Runnable restSoon = this::restForeground;
     private final Runnable wakeAgain = this::wakeForeground;
 
-    /** Reparents the context's WebView above the foreground. Nothing reloads; the page keeps running. */
+    /**
+     * Reparents the context's WebView above the foreground and slides the website layer up over
+     * the applet's page, which stays visible under it until the slide ends. Nothing reloads; the
+     * page keeps running. A cover still fading lands first.
+     */
     void revealContext(JSONObject ref, String title) {
         Views.Page page = pages.get(key(ref));
         if (page == null || !page.isContext()) return;
+        // The host shows a live applet's revealed context again when its window resumes.
+        if (revealedPage == page && motionEnd == null) { bar.setTitle(title); return; }
         endGrants();
+        finishMotion();
         // A window a hidden context opened with its grant shows over the applet, not over a website.
         if (popup != null && popup.opener != revealedPage) closePopup();
-        if (revealedPage != null && revealedPage != page) coverContext();
+        if (revealedPage != null && revealedPage != page) cover(false);
         if (revealedPage == page) { bar.setTitle(title); return; }
         if (DebugLog.any) DebugLog.log(ref.optString("appletId"), "context.reveal", "role", ref.optString("role"));
         View view = page.tab.view();
@@ -435,32 +452,107 @@ final class Shell implements Views.Listener, Ui.Actions {
         bar.setVisibility(View.VISIBLE);
         GenesisMenu.tint(menu, tokens, true);
         revealedPage = page;
+        int height = website.getHeight();
+        if (animated() && height > 0) {
+            int token = startMotion(this::showForeground);
+            website.setTranslationY(height);
+            website.animate().translationY(0f).setDuration(REVEAL_MS).setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .withEndAction(() -> { if (token == motionToken) finishMotion(); });
+        }
         showForeground();
     }
 
     /**
-     * Returns the revealed WebView to the hidden contexts. The page a screen reader was reading
-     * disappears, so its focus moves to the menu button instead of falling to an arbitrary view.
+     * Returns the revealed WebView to the hidden contexts. The applet's page shows under the
+     * website layer first; once it has drawn, or after `COVER_FENCE_MS`, the layer fades out and
+     * the WebView moves back. The page counts as covered at once: the host's next level and light
+     * apply to it while it fades. A reveal still sliding lands first.
      */
-    @SuppressLint("AccessibilityFocus")
-    void coverContext() {
+    void coverContext() { cover(true); }
+
+    private void cover(boolean animate) {
         endGrants();
+        finishMotion();
         Views.Page page = revealedPage;
         if (page == null) return;
         if (DebugLog.any) DebugLog.log(page.ref.optString("appletId"), "context.cover", "role", page.role);
         closeCustomView();
         cancelPrompts();
-        dropRevealed();
+        closePopup();
+        revealedPage = null;
         stopCapture(page);
         View view = page.tab.view();
         view.clearFocus();
         view.setFocusable(false);
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        // The page stays awake under the applet until the host sends its next level.
-        sources.addView(view, new FrameLayout.LayoutParams(-1, -1));
         page.tab.setRevealed(false);
         owner.cancelInvalidFiles();
+        android.webkit.WebView web = web(foregroundPage());
+        if (!animate || !animated() || web == null || !foregroundReady || !inFront || website.getHeight() == 0) {
+            returnToSources(page);
+            return;
+        }
+        int token = startMotion(() -> returnToSources(page));
+        showForeground();
+        boolean gecko = page.tab instanceof GeckoPage;
+        web.postVisualStateCallback(token, new android.webkit.WebView.VisualStateCallback() {
+            @Override public void onComplete(long id) { fadeCover((int) id, gecko); }
+        });
+        bar.postDelayed(() -> fadeCover(token, gecko), COVER_FENCE_MS);
+    }
+
+    /**
+     * Fades the website layer off the applet's page. GeckoView draws to its own surface, which a
+     * parent's alpha does not fade, so a Gecko page slides down instead.
+     */
+    private void fadeCover(int token, boolean gecko) {
+        if (token != motionToken || motionEnd == null || fading) return;
+        fading = true;
+        android.view.ViewPropertyAnimator motion = website.animate().setDuration(COVER_MS).setInterpolator(new android.view.animation.AccelerateInterpolator());
+        if (gecko) motion.translationY(website.getHeight());
+        else motion.alpha(0f);
+        motion.withEndAction(() -> { if (token == motionToken) finishMotion(); });
+    }
+
+    /** Hides the website layer, unless another page is revealed, and puts the page back with the hidden contexts. */
+    @SuppressLint("AccessibilityFocus")
+    private void returnToSources(Views.Page page) {
+        View view = page.tab.view();
+        revealed.removeView(view);
+        if (revealedPage == null) {
+            revealed.setVisibility(View.GONE);
+            bar.setVisibility(View.GONE);
+            GenesisMenu.tint(menu, tokens, false);
+        }
+        showForeground();
+        // The page stays awake under the applet until the host sends its next level.
+        if (pages.containsValue(page)) sources.addView(view, new FrameLayout.LayoutParams(-1, -1));
         menu.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+    }
+
+    /** Whether the user's animator duration scale lets views move; at 0 every reveal and cover is instant. */
+    private static boolean animated() {
+        return android.animation.ValueAnimator.areAnimatorsEnabled();
+    }
+
+    /** Starts a motion whose final state `end` sets. Returns its token. */
+    private int startMotion(Runnable end) {
+        motionEnd = end;
+        fading = false;
+        return ++motionToken;
+    }
+
+    /** Ends the running reveal or cover motion at once: the layer is reset and the motion's final state set. */
+    private void finishMotion() {
+        Runnable end = motionEnd;
+        if (end == null) return;
+        motionEnd = null;
+        fading = false;
+        motionToken++;
+        website.animate().cancel();
+        website.setAlpha(1f);
+        website.setTranslationY(0f);
+        end.run();
     }
 
     /**
@@ -506,7 +598,9 @@ final class Shell implements Views.Listener, Ui.Actions {
         web.setVisibility(visibility);
     }
 
+    /** A website covers the applet's page; not while one moves in or out over it. */
     private boolean foregroundCovered() {
+        if (motionEnd != null) return false;
         return revealed.getVisibility() == View.VISIBLE || popupSheet.getVisibility() == View.VISIBLE;
     }
 
@@ -824,7 +918,12 @@ final class Shell implements Views.Listener, Ui.Actions {
         return downloads.startDownload(page, url, userAgent, mimeType, name);
     }
 
+    /**
+     * Starts another app. Its activity, such as a browser or an app's own sign-in tab, gets a task
+     * of its own instead of sitting on top of the applet's; the share chooser stays in the applet's.
+     */
     @Override public boolean handOff(Intent intent) {
+        if (!Intent.ACTION_CHOOSER.equals(intent.getAction())) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             activity.startActivity(intent);
             return true;
@@ -900,6 +999,7 @@ final class Shell implements Views.Listener, Ui.Actions {
     /** Ends the open applet's pages and the questions about them. */
     private void destroyAll() {
         endGrants();
+        finishMotion();
         downloads.destroy();
         if (featureDialog != null) {
             // Its dismiss listener runs later and asks no further question for this one.
@@ -940,6 +1040,7 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     @Override public void contextNavigated(Views.Page page, Views.Committed committed) {
         if (pages.get(key(page.ref)) != page) return;
+        markOpened(activity, page.ref.optString("appletId"));
         if (page == revealedPage) bar.setUrl(committed.url);
         try {
             owner.send(Bridge.event("contextNavigated").put("view", page.ref).put("url", committed.url)
@@ -959,6 +1060,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         downloads.drop(page);
         if (page == revealedPage) dropRevealed();
         else if (popup != null && popup.opener == page) closePopup();
+        if (page.isForeground()) actions.clear();
         page.destroy();
         try { owner.send(Bridge.event("rendererGone").put("view", page.ref)); }
         catch (JSONException ignored) { /* Unreachable for these values. */ }
@@ -1162,7 +1264,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         show(new MaterialAlertDialogBuilder(activity)
             .setTitle("Android blocks Genesis from using your " + permissionNames(permissions))
             .setMessage("Allow it for Genesis in Android's settings, under Permissions.")
-            .setPositiveButton("Open settings", (d, w) -> activity.startActivity(
+            .setPositiveButton("Open settings", (d, w) -> openSettings(
                 new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", activity.getPackageName(), null))))
             .setNegativeButton("Not now", null));
@@ -1283,9 +1385,9 @@ final class Shell implements Views.Listener, Ui.Actions {
     // -----------------------------------------------------------------------------------------
     // Ui.Actions
 
-    /** Opens an applet, or the offline notice when the phone has no connection. */
+    /** Opens an applet, or the offline notice when it can't work without a connection (see `opensNow`). */
     @Override public void openApplet(String id) {
-        if (!online()) { notices.offline(id); return; }
+        if (!opensNow(activity, id)) { notices.offline(id); return; }
         try { owner.send(Bridge.event("openApplet").put("appletId", id)); }
         catch (JSONException ignored) { /* Unreachable for string values. */ }
     }
@@ -1296,6 +1398,7 @@ final class Shell implements Views.Listener, Ui.Actions {
      * leaves the applet returns to that app.
      */
     void openUrl(String url, String appletId, boolean external) {
+        if (appletId != null && !opensNow(activity, appletId)) { notices.offline(appletId); return; }
         try {
             owner.send(Bridge.event("openUrl").put("url", url).put("appletId", appletId == null ? JSONObject.NULL : appletId).put("external", external));
         } catch (JSONException ignored) { /* Unreachable for these values. */ }
@@ -1523,6 +1626,10 @@ final class Shell implements Views.Listener, Ui.Actions {
     private boolean inFront;
     /** How long the applet's page keeps running after its last work while covered or behind. */
     private static final long FOREGROUND_PAUSE_MS = 2000;
+    /** How long the website layer slides up on reveal, and fades on cover. */
+    private static final long REVEAL_MS = 250, COVER_MS = 180;
+    /** The longest a cover waits for the applet's page to draw before the website fades anyway. */
+    private static final long COVER_FENCE_MS = 400;
     /** How long a page that left full screen runs before its activity level comes back. */
     private static final long FULL_SCREEN_EXIT_MS = 500;
     /** How long a covered applet page stays paused at most: half the time WebView takes to freeze it. */
@@ -1651,10 +1758,16 @@ final class Shell implements Views.Listener, Ui.Actions {
         show(new MaterialAlertDialogBuilder(activity)
             .setTitle("Android blocks notifications from Genesis")
             .setMessage("Allow them for Genesis in Android's settings, so " + name + " can notify you.")
-            .setPositiveButton("Open settings", (d, w) -> activity.startActivity(
+            .setPositiveButton("Open settings", (d, w) -> openSettings(
                 new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.getPackageName())))
             .setNegativeButton("Not now", null));
+    }
+
+    /** Some phones, such as restricted profiles and some vendor builds, lack a settings screen. */
+    private void openSettings(Intent intent) {
+        try { activity.startActivity(intent); }
+        catch (RuntimeException error) { showError("This phone has no settings screen for that. Open Android's settings for Genesis yourself."); }
     }
 
     @Override public boolean separateSignInAvailable() { return WebViewSites.profilesSupported(); }
@@ -1767,7 +1880,8 @@ final class Shell implements Views.Listener, Ui.Actions {
     static void forgetApplet(android.content.Context context, String appletId) {
         forgetProfile(context, appletId);
         android.content.SharedPreferences.Editor edit = state(context).edit()
-            .remove(privacyKey(appletId)).remove(engineKey(appletId)).remove(geckoUsedKey(appletId));
+            .remove(privacyKey(appletId)).remove(engineKey(appletId)).remove(geckoUsedKey(appletId)).remove(openedKey(appletId));
+        OPENED.remove(appletId);
         DebugLog.forget(context, appletId);
         for (EngineFeatures.Feature feature : EngineFeatures.Feature.values()) edit.remove(engineAskKey(appletId, feature));
         edit.apply();
@@ -1814,9 +1928,29 @@ final class Shell implements Views.Listener, Ui.Actions {
         catch (JSONException ignored) { /* Unreachable for string values. */ }
     }
 
+    /**
+     * Whether an applet may open now: always with a connection, and without one when it opened
+     * before, so its websites' data and its own data are on the phone and it can show them. An
+     * applet that never opened has nothing to show offline. Every way in follows this rule: Home,
+     * links, and shortcuts and drawer entries through `AppletEntryActivity`.
+     */
+    static boolean opensNow(android.content.Context context, String appletId) {
+        return online(context) || state(context).getBoolean(openedKey(appletId), false);
+    }
+
+    private static final Set<String> OPENED = new java.util.HashSet<>();
+
+    /** A website of the applet loaded, so it has data to open with offline. */
+    private static void markOpened(android.content.Context context, String appletId) {
+        if (appletId.isEmpty() || !OPENED.add(appletId)) return;
+        state(context).edit().putBoolean(openedKey(appletId), true).apply();
+    }
+
+    private static String openedKey(String appletId) { return "opened:" + appletId; }
+
     @SuppressWarnings("deprecation")
-    private boolean online() {
-        ConnectivityManager manager = activity.getSystemService(ConnectivityManager.class);
+    private static boolean online(android.content.Context context) {
+        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
         if (manager == null) return true;
         NetworkCapabilities capabilities = manager.getNetworkCapabilities(manager.getActiveNetwork());
         return capabilities != null && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);

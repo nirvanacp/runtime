@@ -195,7 +195,11 @@ final class Downloads {
         if (cookie != null) request.addRequestHeader("Cookie", cookie);
         if (userAgent != null) request.addRequestHeader("User-Agent", userAgent);
         if (Build.VERSION.SDK_INT >= 29) request.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name);
-        else request.setDestinationInExternalFilesDir(activity, android.os.Environment.DIRECTORY_DOWNLOADS, name);
+        else {
+            File downloads = activity.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
+            String free = downloads == null ? name : freeFile(downloads, name).getName();
+            request.setDestinationInExternalFilesDir(activity, android.os.Environment.DIRECTORY_DOWNLOADS, free);
+        }
         try {
             ((android.app.DownloadManager) activity.getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(request);
             Toast.makeText(activity, "Downloading " + name, Toast.LENGTH_SHORT).show();
@@ -444,13 +448,25 @@ final class Downloads {
         }
         File downloads = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
         if (downloads == null || (!downloads.isDirectory() && !downloads.mkdirs())) throw new IOException("Downloads is not available");
-        File file = new File(downloads, name);
+        File file = freeFile(downloads, name);
         try (OutputStream out = new FileOutputStream(file)) {
             copy(in, out, length);
         } catch (IOException | RuntimeException error) {
             if (!file.delete()) file.deleteOnExit();
             throw error;
         }
+    }
+
+    /**
+     * Before Android 10 the file goes to Genesis's own folder, where nothing renames a repeated
+     * name: `name (1).ext`, `name (2).ext` and so on keep an earlier file of the same name.
+     */
+    private static File freeFile(File folder, String name) {
+        File file = new File(folder, name);
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name, extension = dot > 0 ? name.substring(dot) : "";
+        for (int n = 1; file.exists(); n++) file = new File(folder, stem + " (" + n + ")" + extension);
+        return file;
     }
 
     private static void copy(InputStream in, OutputStream out, long length) throws IOException {

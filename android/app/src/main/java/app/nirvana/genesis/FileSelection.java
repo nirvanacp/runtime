@@ -21,6 +21,8 @@ final class FileSelection {
     private int requestCode = 41000;
     private boolean multiple;
     private String[] mimeTypes;
+    /** The accept list's `.ext` suffixes, lowercase with the dot, which a file's name may match instead of its type. */
+    private final List<String> extensions = new ArrayList<>();
 
     FileSelection(Activity activity) { this.activity = activity; }
 
@@ -47,9 +49,11 @@ final class FileSelection {
     private void start(String[] accept, boolean multiple, boolean photos, Requests.FileRequest result, BooleanSupplier current) {
         callback = result; valid = current; this.multiple = multiple;
         List<String> accepted = new ArrayList<>();
+        extensions.clear();
         for (String value : accept) {
             for (String part : value.split(",")) {
                 String mime = part.trim().toLowerCase(java.util.Locale.ROOT);
+                if (mime.startsWith(".") && mime.length() > 1) extensions.add(mime);
                 if (mime.startsWith(".")) mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(mime.substring(1));
                 if (mime != null && mime.matches("[a-zA-Z0-9.+-]+/[a-zA-Z0-9.+*-]+")) accepted.add(mime);
             }
@@ -110,16 +114,37 @@ final class FileSelection {
             else if (data.getData() != null) selected.add(data.getData());
         }
         boolean acceptable = !selected.isEmpty() && selected.size() <= (multiple ? 16 : 1);
-        for (Uri uri : selected) {
-            if (uri == null || !"content".equals(uri.getScheme())) { acceptable = false; break; }
-            try {
-                String type = activity.getContentResolver().getType(uri);
-                if (mimeTypes.length > 0 && !matches(type)) { acceptable = false; break; }
-            } catch (SecurityException error) { acceptable = false; break; }
+        // A file of another type is left out, not the whole selection: providers name types differently.
+        List<Uri> kept = new ArrayList<>();
+        if (acceptable) for (Uri uri : selected) {
+            if (uri == null || !"content".equals(uri.getScheme())) continue;
+            try { if (mimeTypes.length == 0 && extensions.isEmpty() || accepts(uri)) kept.add(uri); }
+            catch (RuntimeException error) { /* An unreadable file is left out. */ }
+        }
+        if (acceptable && kept.size() < selected.size()) {
+            int left = selected.size() - kept.size();
+            android.widget.Toast.makeText(activity, left == 1 ? "A file isn't of a type this page takes" : left + " files aren't of a type this page takes",
+                android.widget.Toast.LENGTH_SHORT).show();
         }
         Requests.FileRequest pending = callback; callback = null; valid = null;
-        pending.deliver(acceptable ? selected.toArray(new Uri[0]) : null);
+        pending.deliver(kept.isEmpty() ? null : kept.toArray(new Uri[0]));
         return true;
+    }
+
+    /**
+     * Whether a picked file is of an accepted type: by the type its provider reports, else by its
+     * name's extension, as an accepted `.ext` or as the type Android knows for that extension.
+     */
+    private boolean accepts(Uri uri) {
+        if (matches(activity.getContentResolver().getType(uri))) return true;
+        String name = null;
+        try (android.database.Cursor cursor = activity.getContentResolver().query(uri, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) name = cursor.getString(0);
+        }
+        int dot = name == null ? -1 : name.lastIndexOf('.');
+        if (dot < 0) return false;
+        String extension = name.substring(dot).toLowerCase(java.util.Locale.ROOT);
+        return extensions.contains(extension) || matches(MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.substring(1)));
     }
 
     private boolean matches(String type) {

@@ -215,25 +215,45 @@ final class GenesisRuntime implements NativeBridge.StorageResults {
         if (file.exists() && !file.delete()) file.deleteOnExit();
     }
 
-    /** `bundled` is an APK applet with its optional release record; `bundle` is a development import. */
+    /** Bundles being read in the background, so a scan on the next resume does not offer one twice. */
+    private final java.util.Set<String> importing = new java.util.HashSet<>();
+
+    /**
+     * `bundled` is an APK applet with its optional release record; `bundle` is a development import.
+     * A bundle can be large, so it is read off the main thread, and deleted before the host hears of
+     * it, so one that runs the app out of memory is not read again on every start. The host only
+     * uses the path to place the receipt.
+     */
     private void importBundle(File file, String kind) {
+        if (!importing.add(file.getAbsolutePath())) return;
         File record = Files.releaseRecord(file);
-        try {
-            JSONObject event = Bridge.event("importFound").put("kind", kind).put("path", file.getAbsolutePath())
-                .put("payload", files.read(file, BUNDLE_MAX_BYTES));
-            if (kind.equals("bundled") && record.isFile()) event.put("release", files.read(record, 1024 * 1024));
-            send(event);
-        } catch (java.io.IOException | JSONException error) {
-            if (kind.equals("bundle")) {
-                try { files.receipt(file, new JSONObject().put("ok", false).put("error", String.valueOf(error.getMessage()))); }
-                catch (JSONException ignored) { /* The CLI times out instead. */ }
-            } else {
-                router.showError(null, "A bundled applet could not be read: " + error.getMessage());
+        fetcher.background(() -> {
+            String payload = null, release = null, problem = null;
+            try {
+                payload = files.read(file, BUNDLE_MAX_BYTES);
+                if (kind.equals("bundled") && record.isFile()) release = files.read(record, 1024 * 1024);
+            } catch (java.io.IOException | OutOfMemoryError error) {
+                payload = null;
+                problem = String.valueOf(error.getMessage());
             }
-        }
-        // The host deletes the bundle; never offer the same file twice.
-        if (file.exists() && !file.delete()) file.deleteOnExit();
-        if (kind.equals("bundled") && record.exists() && !record.delete()) record.deleteOnExit();
+            if (file.exists() && !file.delete()) file.deleteOnExit();
+            if (kind.equals("bundled") && record.exists() && !record.delete()) record.deleteOnExit();
+            String read = payload, releaseRead = release, error = problem;
+            fetcher.post(() -> {
+                importing.remove(file.getAbsolutePath());
+                try {
+                    if (read != null) {
+                        JSONObject event = Bridge.event("importFound").put("kind", kind).put("path", file.getAbsolutePath()).put("payload", read);
+                        if (releaseRead != null) event.put("release", releaseRead);
+                        send(event);
+                    } else if (kind.equals("bundle")) {
+                        files.receipt(file, new JSONObject().put("ok", false).put("error", error));
+                    } else {
+                        router.showError(null, "A bundled applet could not be read: " + error);
+                    }
+                } catch (JSONException ignored) { /* Unreachable for string values; the CLI times out instead. */ }
+            });
+        });
     }
 
     /** The bytes under the files folder, which holds every applet's bundles and data. */

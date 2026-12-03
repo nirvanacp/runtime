@@ -8,7 +8,9 @@ use crate::{
     services::{self, Route, ServiceCall},
 };
 use genesis_contracts::*;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json, value::RawValue};
+use std::collections::BTreeMap;
 
 const FOREGROUND_METHODS: [&str; 29] = [
     "ui.ready",
@@ -64,6 +66,82 @@ fn ok() -> Outcome {
     Outcome::Now(Ok(json!({})))
 }
 
+/// A context's `page.emit` request, read with its `data` left as the page wrote it: the host
+/// measures and forwards those bytes without building a value from them.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EmitRequest<'a> {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    document_id: Option<String>,
+    request_id: u64,
+    method: String,
+    #[serde(borrow)]
+    params: EmitParams<'a>,
+}
+
+/// The parameters of `Call::PageEmit`, with `data` raw.
+#[derive(Deserialize)]
+struct EmitParams<'a> {
+    stream: String,
+    kind: EmitKind,
+    seq: u64,
+    view: Value,
+    url: String,
+    #[serde(borrow)]
+    data: &'a RawValue,
+}
+
+/// The `page.emit` event to the foreground, with the fields in the order a `Value` writes them.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EmitEvent<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    document_id: &'a str,
+    name: &'static str,
+    data: EmitEventData<'a>,
+}
+
+#[derive(Serialize)]
+struct EmitEventData<'a> {
+    context: &'a str,
+    data: &'a RawValue,
+    generation: u64,
+    kind: EmitKind,
+    seq: u64,
+    stream: &'a str,
+    url: &'a str,
+    view: &'a Value,
+}
+
+/// The top-level fields of a JSON object, each left raw, or None for anything else.
+fn fields(raw: &RawValue) -> Option<BTreeMap<String, &RawValue>> {
+    serde_json::from_str(raw.get()).ok()
+}
+
+/// The length of a raw JSON array, or None for anything else.
+fn array_len(raw: &RawValue) -> Option<usize> {
+    serde_json::from_str::<Vec<&RawValue>>(raw.get()).ok().map(|items| items.len())
+}
+
+/// A snapshot that is ready and read nothing: a list without items, or a null value.
+fn read_nothing(data: &BTreeMap<String, &RawValue>) -> bool {
+    let ready = data.get("status").and_then(|s| serde_json::from_str::<String>(s.get()).ok()).is_some_and(|s| s == "ready");
+    let empty = match data.get("order") {
+        Some(order) => array_len(order) == Some(0),
+        None => data.get("value").is_none_or(|v| v.get() == "null"),
+    };
+    ready && empty
+}
+
+/// Records in a patch's `upsert`, an object or an array.
+fn upsert_records(data: &BTreeMap<String, &RawValue>) -> usize {
+    let Some(upsert) = data.get("upsert") else { return 0 };
+    fields(upsert).map(|f| f.len()).or_else(|| array_len(upsert)).unwrap_or(0)
+}
+
 impl Host {
     pub fn document_message(&mut self, view: ViewRef, payload: &str, now: u64) {
         if !self.is_live(&view.applet_id) {
@@ -71,6 +149,14 @@ impl Host {
         }
         if payload.len() > self.limits.message_max_bytes {
             return self.refuse_too_large(&view, payload);
+        }
+        if matches!(view.role, Role::Context(_))
+            && payload.contains("\"page.emit\"")
+            && let Ok(request) = serde_json::from_str::<EmitRequest>(payload)
+            && request.kind == "request"
+            && request.method == "page.emit"
+        {
+            return self.emit_request(&view, request);
         }
         let Ok(message) = serde_json::from_str::<DocumentMessage>(payload) else { return };
         match message {
@@ -86,6 +172,21 @@ impl Host {
                     self.respond(&view, &current, request_id, result);
                 }
             }
+        }
+    }
+
+    /// A `page.emit` read raw, checked as `call` checks any request.
+    fn emit_request(&mut self, view: &ViewRef, request: EmitRequest) {
+        let Some(current) = self.documents.current(view).map(|d| d.id.clone()) else { return };
+        if request.document_id.is_none_or(|id| id != current) {
+            return;
+        }
+        let outcome = match self.active_manifest(&view.applet_id) {
+            Some(_) => self.page_emit(view, request.params),
+            None => error(ErrorCode::Retired, "The applet is not active"),
+        };
+        if let Outcome::Now(result) = outcome {
+            self.respond(view, &current, request.request_id, result);
         }
     }
 
@@ -173,6 +274,7 @@ impl Host {
             Role::Foreground => {
                 if let Some(session) = self.session_mut(&view.applet_id) {
                     session.subscriptions.clear();
+                    session.held.clear();
                 }
                 self.forget_dirty(&view.applet_id, None);
                 self.release_holds(&view.applet_id);
@@ -252,13 +354,15 @@ impl Host {
                 }
                 let op_id = begin(self);
                 let local = self.applets.local_servelet(applet_id, &service_id);
-                match services::route(&manifest, local, op_id, ServiceCall { service_id, path, method, body }) {
+                let applets = &self.applets;
+                let installed = |servelet: &servelets::LocalServelet| applets.installed_copies(&servelet.id);
+                match services::route(&manifest, local, op_id, ServiceCall { service_id, path, method, body }, installed) {
                     Ok(Route::Remote(command)) => {
                         self.out.push(*command);
                         Outcome::Later
                     }
                     Ok(Route::Local(job)) => {
-                        if servelets::submit(job) {
+                        if servelets::submit(*job) {
                             return Outcome::Later;
                         }
                         self.documents.finish_op(op_id, None);
@@ -370,9 +474,11 @@ impl Host {
             Call::WatchUnsubscribe { context, id } => Outcome::Now(self.watch_unsubscribe(applet_id, context, id, now)),
             Call::PageResult { call_id, ok, value, error } => self.page_result(applet_id, document_id, call_id, ok, value, error),
             Call::PageProgress { call_id, state, completed_steps } => self.page_progress(applet_id, document_id, call_id, state, completed_steps),
-            Call::PageEmit { stream, kind, seq, view: page_view, url, data } => {
-                self.page_emit(view, stream, kind, seq, page_view, url, data)
-            }
+            // Only when the raw read in `document_message` failed, for an error that names the field.
+            Call::PageEmit { stream, kind, seq, view: page_view, url, data } => match serde_json::value::to_raw_value(&data) {
+                Ok(data) => self.page_emit(view, EmitParams { stream, kind, seq, view: page_view, url, data: &data }),
+                Err(e) => error(ErrorCode::InvalidArgument, format!("Invalid {method} parameters: {e}")),
+            },
             Call::PageInput { call_id, events } => self.page_input(view, document_id, request_id, call_id, events),
             Call::FilesPick { accept, multiple } => {
                 let accept = accept.into_iter().map(|a| a.trim().to_ascii_lowercase()).collect();
@@ -658,28 +764,25 @@ impl Host {
         self.finish_op(token, Some(&view.applet_id), outcome);
     }
 
-    /// Forwards one watch message to the foreground, after the size rule for its kind.
-    #[allow(clippy::too_many_arguments)]
-    fn page_emit(&mut self, view: &ViewRef, stream: String, kind: EmitKind, seq: u64, page_view: Value, url: String, data: Value) -> Outcome {
+    /// Forwards one watch message to the foreground, after the size rule for its kind. `data`
+    /// goes out as the page wrote it; only a snapshot or a patch is read, for its checks.
+    fn page_emit(&mut self, view: &ViewRef, params: EmitParams) -> Outcome {
         let Role::Context(id) = &view.role else { unreachable!() };
+        let EmitParams { stream, kind, seq, view: page_view, url, data } = params;
         // The same bytes measure the message here and carry it to the store.
-        let bytes = serde_json::to_vec(&data).ok();
-        let size = bytes.as_ref().map_or(usize::MAX, Vec::len);
+        let size = data.get().len();
+        let mut nothing = false;
         match kind {
             EmitKind::Snapshot if size > self.limits.page_max_bytes => {
                 return error(ErrorCode::PageTooLarge, "The snapshot is too large");
             }
+            EmitKind::Snapshot => nothing = fields(data).is_some_and(|f| read_nothing(&f)),
             EmitKind::Patch => {
-                let records = match data.get("upsert") {
-                    Some(Value::Object(upsert)) => upsert.len(),
-                    Some(Value::Array(upsert)) => upsert.len(),
-                    _ => 0,
-                };
-                if size > self.limits.patch_max_bytes || records > self.limits.patch_records_max {
+                if size > self.limits.patch_max_bytes || fields(data).map_or(0, |f| upsert_records(&f)) > self.limits.patch_records_max {
                     return error(ErrorCode::PatchTooLarge, "The patch is too large");
                 }
             }
-            _ => {}
+            EmitKind::Status => {}
         }
         let generation = self.documents.current(view).map_or(0, |d| d.generation);
         if let Some(context) = self.context_mut(&view.applet_id, id)
@@ -687,15 +790,21 @@ impl Host {
         {
             context.last_view = Some(page_view.clone());
         }
-        self.watch_emitted(&view.applet_id, id, &stream, kind, seq, &page_view, &url, &data, bytes.unwrap_or_default());
+        self.watch_emitted(&view.applet_id, id, &stream, kind, seq, &page_view, &url, nothing, data.get().as_bytes());
         if debug_log::on(&view.applet_id) {
             debug_log::host(&view.applet_id, "page.emit", json!({ "context": id, "kind": kind, "bytes": size }));
         }
-        let message = json!({
-            "context": id, "generation": generation, "stream": stream, "kind": kind,
-            "seq": seq, "view": page_view, "url": url, "data": data,
-        });
-        self.foreground_event(&view.applet_id, "page.emit", message);
+        let Some(foreground) = self.foreground_view(&view.applet_id) else { return ok() };
+        let Some(document_id) = self.documents.current(&foreground).map(|d| d.id.clone()) else { return ok() };
+        let event = EmitEvent {
+            kind: "event",
+            document_id: &document_id,
+            name: "page.emit",
+            data: EmitEventData { context: id, data, generation, kind, seq, stream: &stream, url: &url, view: &page_view },
+        };
+        if let Ok(payload) = serde_json::to_string(&event) {
+            self.post_emit(&foreground, id, &stream, kind, payload);
+        }
         ok()
     }
 }

@@ -128,14 +128,17 @@ final class WebViewSites extends SiteData {
             }
             List<String> domains = new ArrayList<>(List.of(host));
             if (host.indexOf('.') != host.lastIndexOf('.')) domains.add(host.substring(host.indexOf('.')));
+            // A `__Secure-` or `__Host-` cookie is only replaced by a Secure one, and a `__Host-` one never has a Domain.
+            String secure = "https".equals(Uri.parse(origin).getScheme()) ? "; Secure" : "";
             for (String path : paths) {
                 String cookie = cookies.getCookie(origin + (path.equals("/") ? "" : path));
                 if (cookie == null) continue;
                 for (String pair : cookie.split(";")) {
                     String name = pair.split("=", 2)[0].trim();
                     if (name.isEmpty()) continue;
-                    cookies.setCookie(origin, name + "=; Max-Age=0; Path=" + path);
-                    for (String domain : domains) cookies.setCookie(origin, name + "=; Max-Age=0; Path=" + path + "; Domain=" + domain);
+                    cookies.setCookie(origin, name + "=; Max-Age=0; Path=" + path + secure);
+                    if (name.startsWith("__Host-")) continue;
+                    for (String domain : domains) cookies.setCookie(origin, name + "=; Max-Age=0; Path=" + path + "; Domain=" + domain + secure);
                 }
             }
             storage.deleteOrigin(origin);

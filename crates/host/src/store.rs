@@ -318,7 +318,7 @@ impl Store {
         let Emit { key, spec, kind, generation, n, seq, data: bytes, persist } = emit;
         self.load(&key.applet_id);
         self.clock += 1;
-        // The host made these bytes from a value, so they parse. If they do not, the message
+        // The host took these bytes from a parsed message, so they parse. If they do not, the message
         // is lost: the value goes, and the stream's next snapshot starts it again.
         let Ok(data) = serde_json::from_slice::<Value>(&bytes) else {
             self.remove(&key);

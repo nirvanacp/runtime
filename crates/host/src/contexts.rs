@@ -160,6 +160,19 @@ pub struct Session {
     /// The current foreground's watch subscriptions, by context id and watch id.
     pub subscriptions: BTreeMap<(String, String), Subscription>,
     pub next_subscription: u64,
+    /// Watch messages held for the foreground while the applet is suspended, by context id and
+    /// watch id; delivered before anything else reaches it.
+    pub held: BTreeMap<(String, String), HeldEmits>,
+}
+
+/// One watch's messages held for a suspended applet's foreground. A snapshot replaces what came
+/// before it; a patch is dropped and the watch resyncs when the messages go out.
+#[derive(Debug, Default)]
+pub struct HeldEmits {
+    /// `page.emit` events in order: at most one snapshot, then statuses.
+    pub payloads: Vec<String>,
+    /// A message was dropped, so the page sends a fresh snapshot once these are delivered.
+    pub resync: bool,
 }
 
 /// Page operations that act on the website, so they spend the context's input budget. Reads,
@@ -222,6 +235,7 @@ impl Session {
             page_script: String::new(),
             subscriptions: BTreeMap::new(),
             next_subscription: 0,
+            held: BTreeMap::new(),
         }
     }
 

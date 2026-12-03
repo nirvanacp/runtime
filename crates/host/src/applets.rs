@@ -15,7 +15,7 @@ use genesis_contracts::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -80,6 +80,9 @@ pub struct Applets {
     removed_bundled: BTreeSet<String>,
     /// `index.json` did not parse and could not be moved aside, so it is never overwritten.
     index_kept: bool,
+    /// Each applet's `page.js` with its revision, read once, since every start of the applet
+    /// needs it. A revision's files never change; a removed applet's numbering starts again.
+    page_scripts: HashMap<String, (u64, String)>,
 }
 
 impl Applets {
@@ -114,7 +117,7 @@ impl Applets {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        let mut applets = Self { root, installed, sources, removed_bundled, index_kept };
+        let mut applets = Self { root, installed, sources, removed_bundled, index_kept, page_scripts: HashMap::new() };
         applets.sources.retain(|id, _| applets.installed.contains_key(id));
         applets
     }
@@ -149,6 +152,7 @@ impl Applets {
     /// Deletes the applet's entry and files. A bundled applet is remembered as removed.
     pub fn remove(&mut self, applet_id: &str) -> Result<(), String> {
         let Some(installed) = self.installed.remove(applet_id) else { return Err(format!("Applet {applet_id} is not installed")) };
+        self.page_scripts.remove(applet_id);
         let source = self.sources.remove(applet_id);
         if let Err(error) = self.write_index() {
             self.installed.insert(applet_id.into(), installed);
@@ -184,6 +188,39 @@ impl Applets {
             Installed::Current { servelets, .. } => servelets.get(service_id),
             Installed::Incompatible { .. } => None,
         }
+    }
+
+    /// The servelets the applet's current revision bundles and can run.
+    pub fn servelets_of(&self, applet_id: &str) -> Vec<LocalServelet> {
+        match self.installed.get(applet_id) {
+            Some(Installed::Current { servelets, .. }) => servelets.values().filter_map(|s| s.as_ref().ok()).cloned().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Each installed applet that bundles a servelet of `servelet_id`, to that module's SHA-256.
+    pub fn installed_copies(&self, servelet_id: &str) -> BTreeMap<String, String> {
+        self.installed
+            .keys()
+            .filter_map(|applet| {
+                let copy = self.servelets_of(applet).into_iter().find(|s| s.id == servelet_id)?;
+                Some((applet.clone(), copy.sha256))
+            })
+            .collect()
+    }
+
+    /// The other installed applets' servelets of the same id, which share its database, each with
+    /// its applet's id; copies of the same module come first.
+    pub fn shared_copies(&self, applet_id: &str, servelet: &LocalServelet) -> Vec<(String, LocalServelet)> {
+        let mut copies: Vec<(String, LocalServelet)> = self
+            .installed
+            .keys()
+            .filter(|other| other.as_str() != applet_id)
+            .flat_map(|other| self.servelets_of(other).into_iter().map(move |s| (other.clone(), s)))
+            .filter(|(_, s)| s.id == servelet.id)
+            .collect();
+        copies.sort_by_key(|(_, s)| !s.same(servelet));
+        copies
     }
 
     /// The absolute path of the current revision's icon, when its manifest names one that exists.
@@ -236,6 +273,18 @@ impl Applets {
 
     pub fn foreground_url(&self, applet_id: &str, revision: u64, entry: &str) -> String {
         format!("{}/genesis/{applet_id}/{revision}/{entry}", foreground_origin(applet_id))
+    }
+
+    /// The revision's `page.js`, from memory after the first read.
+    pub fn page_script(&mut self, applet_id: &str, revision: u64) -> Result<String, String> {
+        if let Some((cached, script)) = self.page_scripts.get(applet_id)
+            && *cached == revision
+        {
+            return Ok(script.clone());
+        }
+        let script = self.read_text(applet_id, revision, "page.js")?;
+        self.page_scripts.insert(applet_id.into(), (revision, script.clone()));
+        Ok(script)
     }
 
     pub fn read_text(&self, applet_id: &str, revision: u64, path: &str) -> Result<String, String> {
@@ -484,9 +533,21 @@ pub fn capabilities(manifest: &Manifest) -> ReleaseCapabilities {
 fn local_servelets(directory: &Path, bundle: &Bundle) -> LocalServelets {
     let hashes: BTreeMap<&str, &str> = bundle.files.iter().map(|f| (f.path.as_str(), f.sha256.as_str())).collect();
     let declared = bundle.manifest.capabilities.services.iter().flatten();
+    let mut ids = BTreeSet::new();
     declared
         .filter(|service| hashes.contains_key(format!("servelets/{}/servelet.json", service.id).as_str()))
-        .map(|service| (service.id.clone(), local_servelet(directory, &service.id, &hashes)))
+        .map(|service| {
+            // Two services with one servelet id would let a second module open the database the
+            // first one joined, so only the first runs.
+            let servelet = local_servelet(directory, &service.id, &hashes).and_then(|servelet| {
+                if ids.insert(servelet.id.clone()) {
+                    Ok(servelet)
+                } else {
+                    Err(format!("another service of this applet already bundles servelet {}", servelet.id))
+                }
+            });
+            (service.id.clone(), servelet)
+        })
         .collect()
 }
 
@@ -516,7 +577,12 @@ fn local_servelet(directory: &Path, service_id: &str, hashes: &BTreeMap<&str, &s
     if !path.is_file() {
         return Err("servelet.wasm is missing".into());
     }
-    Ok(LocalServelet { wasm: path, sha256: sha256.into() })
+    // The id names the shared database; the hash decides whether this applet may join it.
+    let id = text("id").filter(|id| crate::imports::is_id(id)).ok_or("servelet.json has no valid id")?;
+    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        return Err("servelet.json has an invalid sha256".into());
+    }
+    Ok(LocalServelet { id: id.into(), wasm: path, sha256: sha256.into() })
 }
 
 fn write_revision(directory: &Path, bundle: &Bundle, files: VerifiedFiles) -> Result<(), String> {

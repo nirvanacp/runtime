@@ -47,7 +47,7 @@ An applet can:
 - **The applet UI** is a web app in its own WebView, built with any web framework. React bindings are included. For each page it decides whether to show its own screen or the website; the router helper makes that choice from a route table unless the applet sets its own rules.
 - **The host** is a Rust core that every message passes through. It counts each page load as a separate document, so an answer from a page the user has already left is dropped instead of shown. It owns the applet's storage, the deadlines and the limits.
 - **The shell** is the Android app in Java. It creates the windows and WebViews, the Genesis menu and the website bar, and handles Back, downloads, file uploads, permission prompts, sharing and notifications.
-- **Servelets** are an applet's optional backend: a small Go service with its own SQLite database, compiled to WebAssembly and run by Genesis on the phone. There is no server to host and no account to create.
+- **Servelets** are an applet's optional backend: a small Go service with a SQLite database, compiled to WebAssembly and run by Genesis on the phone. There is no server to host and no account to create. Genesis keeps one database per servelet id, shared by the applets that bundle the same build of it, and tells the servelet which applet sent each request.
 
 Website HTML never reaches the applet UI. The UI only sees the records a reader chose to extract. The website's own scripts never get Genesis's message channel, and page code can't reach the applet's storage or services.
 
@@ -65,7 +65,7 @@ If you want to build an app, you only need the Let packages and the Genesis deve
 
 ## Download
 
-Each release on the [releases page](https://github.com/nirvanacp/runtime/releases) holds:
+Each release on the [Genesis releases page](https://github.com/nirvanacp/genesis/releases) holds:
 
 | File | What it is |
 | --- | --- |
@@ -73,15 +73,18 @@ Each release on the [releases page](https://github.com/nirvanacp/runtime/release
 | `genesis-<version>-developer.apk` | Genesis Dev, `app.nirvana.genesis.dev`: the same app and bundled applets, debuggable, and it accepts development installs from the applet tools. It installs beside the app. Install it to build applets |
 | `genesis-<version>.aab` | The Android App Bundle of the app, for app stores |
 | `genesis-<version>-native-symbols.zip` | The unstripped native libraries, for reading crash reports |
+| `genesis-<version>.sigstore.json` | The build provenance attestation of the two APKs and the App Bundle |
 | `SHA256SUMS` | The checksums of the files above |
 
 Check the files you downloaded, then install over `adb` or by opening the APK on the phone:
 
 ```sh
 shasum -a 256 --check --ignore-missing SHA256SUMS
-gh attestation verify genesis-<version>.apk --repo nirvanacp/runtime
+gh attestation verify genesis-<version>.apk --owner nirvanacp --bundle genesis-<version>.sigstore.json
 adb -s <serial> install genesis-<version>.apk
 ```
+
+The attestation bundle on the release lets anyone with the GitHub CLI check that a file was built by the Genesis release workflow. The attestations are stored in the repository that builds the app, which is private, so `gh attestation verify genesis-<version>.apk --repo nirvanacp/runtime`, without `--bundle`, works only for members of the `nirvanacp` organization.
 
 A version with a `-`, such as `0.3.0-beta.1`, is published as a prerelease. Genesis runs on Android 8.0 (API 26) and later.
 
@@ -97,12 +100,107 @@ A version with a `-`, such as `0.3.0-beta.1`, is published as a prerelease. Gene
 
 Each one is its own repository with the applet at its root. The Hacker News and X applets keep their ids, `hn-bookmarks` and `x-bookmarks`, which are what Genesis and `genesis.packages.json` know them by.
 
+## For applet developers and testers
+
+This section is for people who build or test applets and only need the app, not its source.
+
+### What Genesis is
+
+Genesis is the Android app that runs applets. An applet is a bundle built with [Let](https://github.com/nirvanacp/let). It holds:
+
+- its own UI, a web app;
+- a page module that runs inside the website's pages;
+- an optional servelet.
+
+Genesis opens the applet's websites in up to three contexts, hidden while the applet shows its own screens. Each applet has a Genesis menu with:
+
+- **Open Genesis**, back to the list of applets, where **Add applet** installs one;
+- **Reload**, **Open in browser** and **Copy link**;
+- **View website**, which shows the website itself;
+- **Service connections**;
+- **Applet info**: version, sites, website engine, data and removal.
+
+### Installing the APK
+
+Genesis needs Android 8.0 (API 26) or later. Pick the APK from the [Genesis releases page](https://github.com/nirvanacp/genesis/releases) by what you do:
+
+| You want to | Install | Package |
+| --- | --- | --- |
+| Use applets, or test released applets as users get them | `genesis-0.3.0.apk` | `app.nirvana.genesis` |
+| Build applets and install your own builds over `adb` | `genesis-0.3.0-developer.apk` (Genesis Dev) | `app.nirvana.genesis.dev` |
+
+The two install side by side, each with its own applets and data. Install with `adb -s <serial> install <file>`, or open the APK on the phone and allow installs from that source.
+
+### Developer installs
+
+Genesis Dev, and debug builds from source, accept applets from your computer. The regular app refuses them. The commands come from `@nirvanacp/applet-tools`. Each needs `--device <serial>` (from `adb devices`) and, for Genesis Dev, `--application app.nirvana.genesis.dev`:
+
+| Command | What it does |
+| --- | --- |
+| `let-applet dev install <dir>` | Copies the build into Genesis's private folder with `adb run-as`, opens Genesis, and waits up to 15 s for the receipt. It fails when Genesis refuses the bundle or lists it as incompatible |
+| `let-applet dev status [<applet-id>]` | Lists the installed applets with their revision and status, and each mismatched version for an incompatible one |
+| `let-applet dev cookies <dir>` | Copies the sign-in cookies for the applet's websites from a desktop Chrome started with `--remote-debugging-port=9222`. Only Android WebView sees them |
+
+When no receipt comes back (`UNKNOWN_STATUS`), open Genesis on the phone and run `dev status`.
+
+### Website engines
+
+Each applet picks the engine that shows its websites, in **Genesis menu > Applet info > Website engine**:
+
+| Engine | What it is |
+| --- | --- |
+| Android WebView (default) | The phone's system WebView |
+| GeckoView | Firefox's engine, included in Genesis |
+
+The applet's own screens always use Android WebView. Switching reopens the applet. Each engine keeps its own sign-ins, so you sign in again after a switch. When a feature needs the other engine, Genesis offers to switch:
+
+| Feature | WebView | GeckoView |
+| --- | --- | --- |
+| Google sign-in | No: Google refuses embedded WebViews | Yes |
+| Sign-in import (`dev cookies`) | Yes | No |
+| A separate sign-in per applet | Only where the phone's WebView supports profiles | Yes |
+
+GeckoView has no colour picker, and its full screen covers only the page that asked for it.
+
+### How servelets run
+
+A servelet is a Go backend compiled to WebAssembly and bundled in the applet. The applet calls it as a local service, with `genesis.services.request`.
+
+| Rule | Detail |
+| --- | --- |
+| One per id | Genesis keeps one database per servelet id. The first applet that uses it becomes a member, and another applet joins only when it bundles the module (the same SHA-256) a member runs now. An applet that may not join gets a database of its own. Applets with the same build share one running instance |
+| Updates | A member keeps the database when its build changes: a newer build opens it and migrates it |
+| The caller | Each request carries the id of the applet that sent it. The servelet reads it with `servelet.Caller(r)`; an applet cannot set it |
+| Owners | A servelet shared by several applets keeps each applet's data apart by the caller. A common pattern gives each namespace an owner: the applet that created it. Another applet's namespace answers 404, a request that would take it answers 409, and a namespace without an owner goes to the first applet that writes to it |
+| Clearing data | Clearing an applet's data deletes the database of a servelet only that applet bundles. For a shared one, Genesis instead sends the servelet an `ERASE` request for that applet, the servelet deletes what that applet owns, and the applet stops being a member; the database goes with its last member |
+| Removing an applet | Same as clearing for a shared servelet. When no installed applet bundles the servelet any more, its database is deleted |
+| Lifetime | A servelet starts with its first request and stops when no open applet uses it. Timers do not run between requests |
+| One thread | Every servelet runs on one worker thread, one request at a time |
+
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| Website contexts per applet | 3 |
+| Servelet request body and reply body | 256 KiB each |
+| Servelet time per request | 5 s (10 times more for the module's start) |
+| Servelet memory | 256 MiB |
+| Servelet SQL | 10 000 rows and 4 MiB per query |
+| Servelet log line | 4096 bytes |
+| Queued servelet requests | 64 in all and 32 per applet, then `QUOTA_EXCEEDED` |
+| Servelet instances kept running | 3; the least recently used one stops first |
+| Stored document | 32 768 bytes |
+| Message between the applet and Genesis | 262 144 bytes |
+| Picked files | 16 files of at most 64 MiB each |
+
+A servelet whose `servelet.json` is not valid, whose interface version differs, or whose module does not match its recorded hash fails with `SERVICE_FAILURE`. The applet shows "This feature is temporarily unavailable. Try again in a moment."
+
 ## Build your own applet
 
 Applets are built with [Let](https://github.com/nirvanacp/let), in any directory; its [quick start](https://github.com/nirvanacp/let#quick-start) takes you from nothing to an applet on a device. You need Node 24.15.0 or later, a device or emulator with the Genesis developer build ([download](#download)) reachable over `adb`, and Go 1.24 or later if your app needs a servelet. You don't need this repository.
 
 ```sh
-npx @nirvanacp/applet-tools create my-applet --origin https://example.com --name "Example"
+npx @nirvanacp/applet-tools@0.3.0 create my-applet --origin https://example.com --name "Example"
 cd my-applet
 npm install
 npm run check                              # manifest, compatibility, TypeScript and page module
@@ -110,7 +208,7 @@ npm run build                              # writes dist/ with the bundle
 npx let-applet dev install . --device emulator-5554 --application app.nirvana.genesis.dev
 ```
 
-`dev install` sends the last build to Genesis Dev, which applies it without a restart. The new applet carries Let's instructions for coding agents in `let/`; give an agent `let/AGENTS.md` and a request in your own words:
+`dev install` sends the last build to Genesis Dev, which imports it and answers with a receipt. The new applet carries Let's instructions for coding agents in `let/`; give an agent `let/AGENTS.md` and a request in your own words:
 
 > Read let/AGENTS.md. Build an app for https://example.com that keeps my reading list with tags and lets me search it.
 
@@ -180,7 +278,7 @@ Without all four, `release` is unsigned and `developer` is signed with the debug
 
 ### Releases
 
-A tag `v<versionName>` runs [app-release.yml](.github/workflows/app-release.yml). It checks this repository out to `runtime/` and Let, at the tag that this repository's `package.json` version names, to `let/` beside it, runs the checks, builds `assembleRelease`, `bundleRelease` and `assembleDeveloper`, signs them with the key in the repository's secrets, and publishes the files listed under [download](#download) as a GitHub release with build provenance attestations. Running the workflow by hand from a branch is a dry run: it signs with a throwaway key and keeps the files as a workflow artifact.
+A merge to `main` runs [app-release.yml](.github/workflows/app-release.yml), which releases `versionName` from `android/app/build.gradle.kts` unless this repository already has the tag `v<versionName>`. It checks this repository out to `runtime/` and Let, at the tag that this repository's `package.json` version names, to `let/` beside it, runs the checks, builds `assembleRelease`, `bundleRelease` and `assembleDeveloper`, signs them with the key in the repository's secrets, makes the build provenance attestations, and publishes the files listed under [download](#download) as a GitHub release of the public repository [nirvanacp/genesis](https://github.com/nirvanacp/genesis) with the secret `GENESIS_RELEASES_TOKEN`. It then tags the commit `v<versionName>` here. A merge that leaves `versionName` unchanged releases nothing. Running the workflow by hand on `main` releases the same way; from another branch it is a dry run: it signs with a throwaway key and keeps the files as a workflow artifact.
 
 ### Applets in the app
 
@@ -230,12 +328,12 @@ Other device runtimes are meant to sit beside `android/`, sharing `crates/`.
 
 What works today, on Android emulators and a physical Samsung phone:
 
-- the runtime: manifest schema 6, bundle format 3, document protocol 2, page control API 1, with `@nirvanacp/sdk` and the tools at `0.2.0`;
+- the runtime: manifest schema 6, bundle format 3, document protocol 2, page control API 1, with `@nirvanacp/sdk` and the tools at `0.3.0`;
 - up to three website contexts per applet, on WebView or GeckoView;
 - applet storage, HTTPS services with pinned certificates, and servelets on the phone;
 - installing applets from GitHub releases or bundle files, with review and updates;
-- a release workflow that builds the signed app, the App Bundle and Genesis Dev from a tag;
-- the Let packages ready to publish to npm from a tag of the Let repository;
+- a release workflow that builds the signed app, the App Bundle and Genesis Dev when a new version reaches `main`;
+- the Let packages ready to publish to npm when a new version reaches `main` of the Let repository;
 - browser features inside applets, including downloads, file uploads, popups, HTTP authentication and permission prompts.
 
 Not done yet:

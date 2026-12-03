@@ -60,7 +60,7 @@ pub fn action_problem(action: &UserAction) -> Result<(), ErrorBody> {
         UserAction::Save { url, filename } => {
             let data = url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"));
             if data && url.len() > SAVE_DATA_URL_MAX {
-                return Err(invalid("downloads.save takes a data: URL of at most 2 MiB"));
+                return Err(invalid(format!("downloads.save takes a data: URL of at most {} KiB", SAVE_DATA_URL_MAX / 1024)));
             }
             if !data && !https_url(url) {
                 return Err(invalid("downloads.save takes an https or data: URL without credentials"));

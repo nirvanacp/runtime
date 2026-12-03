@@ -338,6 +338,10 @@ final class WebViewPage implements WebsitePage {
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
+            // Google's sign-in frames load its refusal in a subframe, which doUpdateVisitedHistory never sees.
+            if (!request.isForMainFrame() && EngineFeatures.googleRefused(url.toString())) {
+                view.post(() -> listener.featureNeeded(page, EngineFeatures.Feature.GOOGLE_SIGN_IN));
+            }
             String path = url.getPath();
             if (assets == null || !page.origins.contains(Views.origin(url.toString()))) return null;
             if (path != null && path.startsWith(Views.PICKED_FILES)) return listener.pickedFile(path.substring(Views.PICKED_FILES.length()));

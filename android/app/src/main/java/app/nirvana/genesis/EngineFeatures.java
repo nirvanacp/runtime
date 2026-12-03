@@ -9,7 +9,7 @@ import android.net.Uri;
  *
  * | Feature | WebView | GeckoView | Noticed by |
  * | --- | --- | --- | --- |
- * | Google sign-in | no: Google refuses embedded WebViews | yes | Google's refusal page commits |
+ * | Google sign-in | no: Google refuses embedded WebViews | yes | Google's refusal or OAuth error page loads, in any frame |
  * | Client certificates | yes | yes (`onRequestCertificate`) | no alert needed |
  * | Sign-in import | yes | no: no cookie writes | a development cookie import |
  * | Separate sign-in | only with WebView multi-profile | yes | Applet info row |
@@ -54,12 +54,28 @@ final class EngineFeatures {
         return feature.worksIn(other) ? other : null;
     }
 
-    /** Google's "This browser or app may not be secure" page, which it shows embedded WebViews. */
+    /**
+     * `disallowed_useragent`, the OAuth error Google gives embedded WebViews, in base64 at each of
+     * its three alignments, as Google's error pages carry it inside an encoded `authError`.
+     */
+    private static final String[] DISALLOWED = {
+        "disallowed_useragent", "ZGlzYWxsb3dlZF91c2VyYWdlbn", "Rpc2FsbG93ZWRfdXNlcmFnZW50", "kaXNhbGxvd2VkX3VzZXJhZ2Vud",
+    };
+
+    /**
+     * Google's refusal of an embedded WebView: its "This browser or app may not be secure" pages,
+     * its OAuth error pages, or any accounts.google.com URL that names the `disallowed_useragent`
+     * error, plain or in base64. Seen in a main frame or, for Google's sign-in frames, a subframe.
+     */
     static boolean googleRefused(String url) {
         if (url == null) return false;
         Uri uri = Uri.parse(url);
         if (!"accounts.google.com".equals(uri.getHost())) return false;
         String path = uri.getPath() == null ? "" : uri.getPath();
-        return path.equals("/signin/rejected") || path.equals("/v3/signin/rejected");
+        if (path.equals("/signin/rejected") || path.equals("/v3/signin/rejected")
+            || path.startsWith("/signin/oauth/error") || path.startsWith("/v3/signin/oauth/error")) return true;
+        String query = uri.getEncodedQuery() == null ? "" : uri.getEncodedQuery();
+        for (String marker : DISALLOWED) if (query.contains(marker)) return true;
+        return false;
     }
 }

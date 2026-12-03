@@ -109,6 +109,10 @@ fn parse_bundle(envelope: &ImportEnvelope) -> Result<Bundle, ErrorBody> {
     if let Some(context) = contexts.iter().find(|c| !is_id(&c.id) || !ids.insert(c.id.as_str())) {
         return Err(invalid(format!("manifest context id {} is invalid or repeats", context.id)));
     }
+    // A service id names the servelet's folder in the bundle and its data, so it is a plain id.
+    if let Some(service) = bundle.manifest.capabilities.services.iter().flatten().find(|s| !is_id(&s.id)) {
+        return Err(invalid(format!("manifest service id {} is not a plain id", service.id)));
+    }
     // An origin reaches the WebView's origin rules, which reject anything but `scheme://host[:port]`.
     if let Some(origin) = bundle.manifest.origins.iter().find(|o| !is_https_origin(o)) {
         return Err(invalid(format!("manifest origin {origin} is not an exact https://host origin")));

@@ -5,11 +5,14 @@
 //! `sql(ptr, len) -> len` runs one database request and keeps the reply,
 //! `sql_reply(ptr)` copies that reply into the guest, and `log(level, ptr, len)` writes a line.
 //! It exports `memory`, `_initialize`, `let_alloc(len) -> ptr` and
-//! `let_handle(ptr, len) -> ptr << 32 | len`; a request is `{method, path, body}` and a reply is
-//! `{status, body}`.
+//! `let_handle(ptr, len) -> ptr << 32 | len`; a request is `{method, path, body, caller}` and a
+//! reply is `{status, body}`. `caller` is the id of the applet that sent the request, set by the
+//! host and never by the applet; it is empty when no applet sent it.
 //!
 //! Each request runs with a fuel budget and a wall-clock budget. Running out of either is a
-//! [`Failure::Deadline`]. A transaction the servelet leaves open is rolled back after each request.
+//! [`Failure::Deadline`]. The guest runs in slices of fuel and the clock is checked between
+//! slices, so a busy loop stops at the deadline even when it never calls the host. A transaction
+//! the servelet leaves open is rolled back after each request.
 
 mod memory;
 mod sql;
@@ -26,7 +29,7 @@ use rusqlite::limits::Limit;
 use serde_json::Value;
 use wasmi::{
     Caller, Config, Engine, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
-    TrapCode, TypedFunc,
+    TrapCode, TypedFunc, TypedResumableCall, WasmParams, WasmResults,
 };
 
 /// What one servelet may use.
@@ -66,6 +69,9 @@ impl Default for Limits {
 /// wall-clock budget ends a request that waits on the clock or the database.
 const FUEL_PER_REQUEST: u64 = 2_000_000_000;
 
+/// The fuel the guest burns between two looks at the clock: a few tens of milliseconds.
+const FUEL_SLICE: u64 = 50_000_000;
+
 /// The ABI this runtime implements; `servelet.json` in a bundle names the ABI its module uses.
 pub const ABI: u32 = 1;
 
@@ -77,6 +83,8 @@ pub struct Request {
     pub method: String,
     pub path: String,
     pub body: Option<Value>,
+    /// The id of the applet that sent the request, or empty. Only the host sets it.
+    pub caller: String,
 }
 
 #[derive(Debug)]
@@ -161,6 +169,25 @@ struct State {
     started: Instant,
     deadline: Deadline,
     store_limits: StoreLimits,
+}
+
+/// A validated and compiled servelet module. Opening an instance from it skips the compile, and
+/// clones share the compiled code.
+#[derive(Clone)]
+pub struct Compiled {
+    engine: Engine,
+    module: Module,
+}
+
+impl Compiled {
+    pub fn new(wasm: &[u8]) -> Result<Self, Failure> {
+        let mut config = Config::default();
+        config.consume_fuel(true);
+        let engine = Engine::new(&config);
+        let module = Module::new(&engine, wasm)
+            .map_err(|e| Failure::Unavailable(format!("invalid module: {e}")))?;
+        Ok(Self { engine, module })
+    }
 }
 
 /// One instance of a servelet module over its database.
@@ -249,8 +276,46 @@ fn define_let(linker: &mut Linker<State>) -> Result<(), wasmi::Error> {
     Ok(())
 }
 
+/// Calls a guest function with `fuel` to burn, in slices of [`FUEL_SLICE`]. Between slices it
+/// checks the deadline, so a call that never reaches the host still ends on time.
+fn run<P: WasmParams, R: WasmResults>(
+    store: &mut Store<State>,
+    func: &TypedFunc<P, R>,
+    params: P,
+    fuel: u64,
+) -> Result<R, Failure> {
+    let mut left = fuel;
+    let slice = left.min(FUEL_SLICE);
+    left -= slice;
+    store
+        .set_fuel(slice)
+        .map_err(|e| Failure::Trap(e.to_string()))?;
+    let mut call = func
+        .call_resumable(&mut *store, params)
+        .map_err(|e| failure(&e))?;
+    loop {
+        match call {
+            TypedResumableCall::Finished(results) => return Ok(results),
+            TypedResumableCall::HostTrap(trap) => return Err(failure(trap.host_error())),
+            TypedResumableCall::OutOfFuel(paused) => {
+                let needed = paused.required_fuel();
+                if store.data().deadline.passed() || left < needed.max(1) {
+                    return Err(Failure::Deadline);
+                }
+                let slice = FUEL_SLICE.max(needed).min(left);
+                left -= slice;
+                let remaining = store.get_fuel().unwrap_or(0);
+                store
+                    .set_fuel(remaining.saturating_add(slice))
+                    .map_err(|e| Failure::Trap(e.to_string()))?;
+                call = paused.resume(&mut *store).map_err(|e| failure(&e))?;
+            }
+        }
+    }
+}
+
 /// Maps the error that ended a guest call to a failure.
-fn failure(error: wasmi::Error) -> Failure {
+fn failure(error: &wasmi::Error) -> Failure {
     if error.as_trap_code() == Some(TrapCode::OutOfFuel) || error.downcast_ref::<TimeUp>().is_some()
     {
         return Failure::Deadline;
@@ -277,11 +342,17 @@ impl Servelet {
         limits: Limits,
         log: Log,
     ) -> Result<Self, Failure> {
-        let mut config = Config::default();
-        config.consume_fuel(true);
-        let engine = Engine::new(&config);
-        let module = Module::new(&engine, wasm)
-            .map_err(|e| Failure::Unavailable(format!("invalid module: {e}")))?;
+        Self::open_compiled(&Compiled::new(wasm)?, database, limits, log)
+    }
+
+    /// Opens an instance of an already compiled module; see [`Servelet::open`].
+    pub fn open_compiled(
+        compiled: &Compiled,
+        database: &Path,
+        limits: Limits,
+        log: Log,
+    ) -> Result<Self, Failure> {
+        let Compiled { engine, module } = compiled;
         let deadline = Deadline::default();
         let db = open_database(database, &deadline)
             .map_err(|e| Failure::Unavailable(format!("cannot open the database: {e}")))?;
@@ -301,15 +372,15 @@ impl Servelet {
             deadline,
             store_limits,
         };
-        let mut store = Store::new(&engine, state);
+        let mut store = Store::new(engine, state);
         store.limiter(|state| &mut state.store_limits);
 
-        let mut linker = Linker::new(&engine);
+        let mut linker = Linker::new(engine);
         wasi::define(&mut linker)
             .and_then(|()| define_let(&mut linker))
             .map_err(|e| Failure::Unavailable(e.to_string()))?;
         let instance = linker
-            .instantiate_and_start(&mut store, &module)
+            .instantiate_and_start(&mut store, module)
             .map_err(|e| Failure::Unavailable(format!("cannot link the module: {e}")))?;
         let missing = |name: &str| {
             Failure::Unavailable(format!("the module does not export {name} for ABI {ABI}"))
@@ -328,13 +399,10 @@ impl Servelet {
             .map_err(|_| missing("let_handle"))?;
         store.data_mut().memory = Some(memory);
 
-        store
-            .set_fuel(fuel.saturating_mul(10))
-            .map_err(|e| Failure::Unavailable(e.to_string()))?;
         store.data().deadline.set(time * 10);
-        let started = initialize.call(&mut store, ());
+        let started = run(&mut store, &initialize, (), fuel.saturating_mul(10));
         store.data().deadline.clear();
-        started.map_err(|error| match failure(error) {
+        started.map_err(|error| match error {
             Failure::Deadline => Failure::Unavailable("the servelet took too long to start".into()),
             other => Failure::Unavailable(format!("the servelet failed to start: {other}")),
         })?;
@@ -349,7 +417,13 @@ impl Servelet {
     /// Sends one request and returns the servelet's reply. After a `Deadline` or a `Trap` the
     /// instance may be in any state; drop it and open a new one.
     pub fn handle(&mut self, request: &Request) -> Result<Response, Failure> {
-        let message = serde_json::json!({ "method": request.method, "path": request.path, "body": request.body }).to_string();
+        let message = serde_json::json!({
+            "method": request.method,
+            "path": request.path,
+            "body": request.body,
+            "caller": request.caller,
+        })
+        .to_string();
         let limits = self.store.data().limits.clone();
         if message.len() > limits.request_bytes + ENVELOPE_BYTES {
             return Err(Failure::TooLarge(format!(
@@ -357,9 +431,6 @@ impl Servelet {
                 limits.request_bytes
             )));
         }
-        self.store
-            .set_fuel(limits.fuel)
-            .map_err(|e| Failure::Trap(e.to_string()))?;
         self.store.data().deadline.set(limits.time);
         let reply = self.call(message.as_bytes(), &limits);
         self.store.data().deadline.clear();
@@ -378,14 +449,14 @@ impl Servelet {
         reply
     }
 
+    /// Allocates and handles one message. Each gets the request's budget in slices, and both stop
+    /// at the request's deadline, so an allocation that starts a garbage collection still runs.
     fn call(&mut self, message: &[u8], limits: &Limits) -> Result<Response, Failure> {
         let len = message.len() as i32;
-        let ptr = self.alloc.call(&mut self.store, len).map_err(failure)?;
-        memory::write(self.memory, &mut self.store, ptr as u32, message).map_err(failure)?;
-        let packed = self
-            .handle
-            .call(&mut self.store, (ptr, len))
-            .map_err(failure)? as u64;
+        let ptr = run(&mut self.store, &self.alloc, len, limits.fuel)?;
+        memory::write(self.memory, &mut self.store, ptr as u32, message)
+            .map_err(|e| failure(&e))?;
+        let packed = run(&mut self.store, &self.handle, (ptr, len), limits.fuel)? as u64;
         let (reply_ptr, reply_len) = ((packed >> 32) as u32, packed as u32);
         if reply_len as usize > limits.response_bytes + ENVELOPE_BYTES {
             return Err(Failure::TooLarge(format!(
@@ -393,8 +464,8 @@ impl Servelet {
                 limits.response_bytes
             )));
         }
-        let reply =
-            memory::read(self.memory, &self.store, reply_ptr, reply_len).map_err(failure)?;
+        let reply = memory::read(self.memory, &self.store, reply_ptr, reply_len)
+            .map_err(|e| failure(&e))?;
         let reply: Value = serde_json::from_slice(&reply)
             .map_err(|_| Failure::Trap("the reply is not JSON".into()))?;
         let status = reply

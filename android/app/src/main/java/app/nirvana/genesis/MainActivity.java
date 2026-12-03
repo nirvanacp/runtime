@@ -22,6 +22,8 @@ public final class MainActivity extends WindowActivity {
     private static final long BUNDLE_MAX_BYTES = 64L * 1024 * 1024;
     private static final long RELEASE_MAX_BYTES = 1024 * 1024;
     private static final int PICK_APPLET_FILE = 46000;
+    /** The applet a shortcut or drawer entry asked for while offline; the manager opens it as Home does. */
+    static final String EXTRA_OFFLINE = "offlineApplet";
 
     @Override String window() { return null; }
 
@@ -44,6 +46,13 @@ public final class MainActivity extends WindowActivity {
     /** A bundle another app opened or shared with Genesis. The intent is consumed so it runs once. */
     private void openedFile(Intent intent) {
         if (intent == null || runtime == null || !runtime.attached()) return;
+        String offline = intent.getStringExtra(EXTRA_OFFLINE);
+        if (offline != null) {
+            setIntent(new Intent(this, MainActivity.class));
+            // Any app can start this window, so the extra only ever shows the notice, never opens the applet.
+            if (!Shell.opensNow(this, offline)) shell.openApplet(offline);
+            return;
+        }
         List<Uri> uris = new ArrayList<>();
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) uris.add(intent.getData());
         if (Intent.ACTION_SEND.equals(intent.getAction())) {

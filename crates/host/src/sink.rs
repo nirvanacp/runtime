@@ -13,7 +13,8 @@ pub trait EventSink: Send + Sync {
     fn servelet_result(&self, json: String);
 }
 
-/// Receives each line a servelet logs, already prefixed with `<applet>/<service>: `.
+/// Receives each line a servelet logs, already prefixed with `<servelet id>@<module hash prefix>: `,
+/// and the worker's own lines about servelets.
 pub trait Logger: Send + Sync {
     fn servelet_line(&self, level: Level, line: &str);
 }
