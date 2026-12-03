@@ -258,7 +258,7 @@ impl Host {
                         Outcome::Later
                     }
                     Ok(Route::Local(job)) => {
-                        if servelets::submit(job) {
+                        if servelets::submit(*job) {
                             return Outcome::Later;
                         }
                         self.documents.finish_op(op_id, None);

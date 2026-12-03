@@ -1,6 +1,8 @@
 //! `servelet-run <wasm> <database> <checks.json>`: sends the health request and the requests in
-//! `checks.json` (`[{method, path, body?, expectStatus}]`) to a servelet module and prints each
-//! status and body, for comparing with `let-servelet check`. Exits with 1 when a status differs.
+//! `checks.json` (`[{method, path, body?, caller?, expectStatus}]`) to a servelet module and
+//! prints each status and body, for comparing with `let-servelet check`. `caller` is the applet id
+//! the host would send with the request; it is empty when left out. Exits with 1 when a status
+//! differs.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -28,6 +30,7 @@ fn run(wasm: &str, database: &str, checks: &str) -> Result<bool, String> {
             method: check["method"].as_str().unwrap_or("GET").into(),
             path: check["path"].as_str().unwrap_or("/").into(),
             body: check.get("body").cloned(),
+            caller: check["caller"].as_str().unwrap_or("").into(),
         };
         let started = Instant::now();
         match servelet.handle(&request) {
@@ -40,7 +43,8 @@ fn run(wasm: &str, database: &str, checks: &str) -> Result<bool, String> {
                     "MISMATCH"
                 };
                 println!(
-                    "{index}. {} {} -> {} {} [{mark}, {:?}]",
+                    "{index}. {}{} {} -> {} {} [{mark}, {:?}]",
+                    caller_label(&request.caller),
                     request.method,
                     request.path,
                     reply.status,
@@ -51,7 +55,8 @@ fn run(wasm: &str, database: &str, checks: &str) -> Result<bool, String> {
             Err(failure) => {
                 passed = false;
                 println!(
-                    "{index}. {} {} -> {failure} [{:?}]",
+                    "{index}. {}{} {} -> {failure} [{:?}]",
+                    caller_label(&request.caller),
                     request.method,
                     request.path,
                     started.elapsed()
@@ -62,6 +67,14 @@ fn run(wasm: &str, database: &str, checks: &str) -> Result<bool, String> {
         }
     }
     Ok(passed)
+}
+
+fn caller_label(caller: &str) -> String {
+    if caller.is_empty() {
+        String::new()
+    } else {
+        format!("({caller}) ")
+    }
 }
 
 fn main() -> ExitCode {

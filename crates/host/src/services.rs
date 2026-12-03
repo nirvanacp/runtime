@@ -1,6 +1,7 @@
 //! Service requests. A remote service goes to the shell's `ServiceClient`, which keeps the
 //! credentials; a local one goes to the applet's bundled servelet. The host checks the
-//! declaration and routes replies back to the requesting document.
+//! declaration and routes replies back to the requesting document. A local request carries the
+//! requesting applet's id as its `caller`, set here and never taken from the applet.
 use crate::servelets::{LocalServelet, ServeletJob};
 use genesis_contracts::{ErrorBody, ErrorCode, Manifest, ShellCommand};
 use genesis_servelet_runtime::Request;
@@ -17,7 +18,7 @@ pub struct ServiceCall {
 
 pub enum Route {
     Remote(Box<ShellCommand>),
-    Local(ServeletJob),
+    Local(Box<ServeletJob>),
 }
 
 /// `local` is the revision's servelet for the service, None for a remote service.
@@ -46,13 +47,13 @@ pub fn route(
             method: call.method,
             body: call.body,
         }))),
-        Some(Ok(servelet)) => Ok(Route::Local(ServeletJob {
+        Some(Ok(servelet)) => Ok(Route::Local(Box::new(ServeletJob {
             request_id,
             applet_id: manifest.id.clone(),
             servelet: servelet.clone(),
-            request: Request { method: call.method, path: call.path, body: call.body },
+            request: Request { method: call.method, path: call.path, body: call.body, caller: manifest.id.clone() },
             service_id: call.service_id,
-        })),
+        }))),
         Some(Err(reason)) => {
             Err(ErrorBody::new(ErrorCode::ServiceFailure, format!("Servelet {} is unavailable: {reason}", call.service_id)))
         }
