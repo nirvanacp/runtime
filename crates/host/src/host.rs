@@ -17,8 +17,8 @@ use std::{
 };
 
 /// An applet in the background longer than this is retired and recreated on resume, unless it
-/// holds a page.
-const SUSPEND_RETIRE_MS: u64 = 30_000;
+/// holds a page. A wake set when its window suspends retires it while it is away.
+const SUSPEND_RETIRE_MS: u64 = 600_000;
 /// The limit while a context is revealed: while the user is on a website, for sign-in codes,
 /// file pickers and other apps they return from.
 const REVEALED_RETIRE_MS: u64 = 600_000;
@@ -326,15 +326,16 @@ impl Host {
         }
     }
 
-    /// An applet's window resumed. A live applet continues where it was; otherwise it starts,
+    /// An applet's window resumed. A live applet continues where it was, however long it was
+    /// away: retiring happens in the background, never as the user returns. Otherwise it starts,
     /// from where it was when it has a resume target. Other live applets are left as they are.
     fn window_resumed(&mut self, applet_id: &str) {
         self.contexts.resumed_window = Some(applet_id.into());
         let opening = self.contexts.pending_open.remove(applet_id).flatten();
-        self.retire_if_long_suspended(applet_id);
         if let Some(session) = self.session_mut(applet_id) {
             let suspended = session.suspended_at_ms.take().is_some();
             if opening.is_none() {
+                self.replay_reveal(applet_id);
                 if suspended {
                     self.broadcast(applet_id, "resumed", json!({}));
                 }
@@ -362,9 +363,12 @@ impl Host {
         let Some(session) = self.session_mut(applet_id) else { return };
         session.suspended_at_ms = Some(now_ms());
         session.kept_logged = false;
+        let limit = Self::retire_limit(session);
         let resume = Self::resume_of(session);
         self.save_resume(applet_id, &resume);
         self.broadcast(applet_id, "suspended", json!({}));
+        // The shell's clock stops while no window is in front; this wake retires the applet on time.
+        self.out.push(ShellCommand::Wake { delay_ms: limit });
     }
 
     /// A window Android created anew (not from its Recents card) starts its applet fresh.
@@ -377,6 +381,17 @@ impl Host {
             self.retire_session(applet_id);
             self.forget_resume(applet_id);
         }
+        self.replay_reveal(applet_id);
+    }
+
+    /// Shows the live applet's revealed context again. The shell drops commands for an applet
+    /// without a window, so a window created or resumed later may have missed the reveal. A
+    /// window that already shows the context only updates its title.
+    fn replay_reveal(&mut self, applet_id: &str) {
+        let Some(context) = self.session(applet_id).and_then(|s| s.revealed.clone()) else { return };
+        let Some(title) = self.active_manifest(applet_id).map(|(_, m)| m.name.clone()) else { return };
+        let view = ViewRef { applet_id: applet_id.into(), role: Role::Context(context) };
+        self.out.push(ShellCommand::RevealContext { view, title });
     }
 
     /// A destroyed window takes its applet's views with it. The applet keeps where it was
@@ -626,8 +641,7 @@ impl Host {
     /// with `applet.kept`.
     fn retire_if_long_suspended(&mut self, applet_id: &str) {
         let Some(session) = self.session_mut(applet_id) else { return };
-        // `revealed` does not change while suspended, so this is the state the user left in.
-        let limit = if session.revealed.is_some() { REVEALED_RETIRE_MS } else { SUSPEND_RETIRE_MS };
+        let limit = Self::retire_limit(session);
         let Some(suspended_ms) = session.suspended_at_ms.map(|at| now_ms().saturating_sub(at)).filter(|ms| *ms >= limit) else {
             return;
         };
@@ -639,6 +653,12 @@ impl Host {
             session.kept_logged = true;
             debug_log::host(applet_id, "applet.kept", json!({ "context": holding, "suspendedMs": suspended_ms }));
         }
+    }
+
+    /// How long the applet may stay suspended. `revealed` does not change while suspended, so
+    /// this is the state the user left in.
+    fn retire_limit(session: &Session) -> u64 {
+        if session.revealed.is_some() { REVEALED_RETIRE_MS } else { SUSPEND_RETIRE_MS }
     }
 
     /// Under memory pressure in the background, every applet whose window is not resumed retires
