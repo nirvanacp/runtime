@@ -15,7 +15,7 @@ use genesis_contracts::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -80,6 +80,9 @@ pub struct Applets {
     removed_bundled: BTreeSet<String>,
     /// `index.json` did not parse and could not be moved aside, so it is never overwritten.
     index_kept: bool,
+    /// Each applet's `page.js` with its revision, read once, since every start of the applet
+    /// needs it. A revision's files never change; a removed applet's numbering starts again.
+    page_scripts: HashMap<String, (u64, String)>,
 }
 
 impl Applets {
@@ -114,7 +117,7 @@ impl Applets {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        let mut applets = Self { root, installed, sources, removed_bundled, index_kept };
+        let mut applets = Self { root, installed, sources, removed_bundled, index_kept, page_scripts: HashMap::new() };
         applets.sources.retain(|id, _| applets.installed.contains_key(id));
         applets
     }
@@ -149,6 +152,7 @@ impl Applets {
     /// Deletes the applet's entry and files. A bundled applet is remembered as removed.
     pub fn remove(&mut self, applet_id: &str) -> Result<(), String> {
         let Some(installed) = self.installed.remove(applet_id) else { return Err(format!("Applet {applet_id} is not installed")) };
+        self.page_scripts.remove(applet_id);
         let source = self.sources.remove(applet_id);
         if let Err(error) = self.write_index() {
             self.installed.insert(applet_id.into(), installed);
@@ -269,6 +273,18 @@ impl Applets {
 
     pub fn foreground_url(&self, applet_id: &str, revision: u64, entry: &str) -> String {
         format!("{}/genesis/{applet_id}/{revision}/{entry}", foreground_origin(applet_id))
+    }
+
+    /// The revision's `page.js`, from memory after the first read.
+    pub fn page_script(&mut self, applet_id: &str, revision: u64) -> Result<String, String> {
+        if let Some((cached, script)) = self.page_scripts.get(applet_id)
+            && *cached == revision
+        {
+            return Ok(script.clone());
+        }
+        let script = self.read_text(applet_id, revision, "page.js")?;
+        self.page_scripts.insert(applet_id.into(), (revision, script.clone()));
+        Ok(script)
     }
 
     pub fn read_text(&self, applet_id: &str, revision: u64, path: &str) -> Result<String, String> {

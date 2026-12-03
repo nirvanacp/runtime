@@ -536,7 +536,7 @@ impl Host {
                 None => self.out.push(ShellCommand::ShowError { applet_id: window, message: format!("Applet {applet_id} is not installed") }),
             };
         };
-        let page_script = match self.applets.read_text(applet_id, revision, "page.js") {
+        let page_script = match self.applets.page_script(applet_id, revision) {
             Ok(script) => script,
             Err(message) => return self.out.push(ShellCommand::ShowError { applet_id: window, message }),
         };
