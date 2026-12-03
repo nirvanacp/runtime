@@ -65,7 +65,7 @@ If you want to build an app, you only need the Let packages and the Genesis deve
 
 ## Download
 
-Each release on the [releases page](https://github.com/nirvanacp/runtime/releases) holds:
+Each release on the [Genesis releases page](https://github.com/nirvanacp/genesis/releases) holds:
 
 | File | What it is |
 | --- | --- |
@@ -73,15 +73,18 @@ Each release on the [releases page](https://github.com/nirvanacp/runtime/release
 | `genesis-<version>-developer.apk` | Genesis Dev, `app.nirvana.genesis.dev`: the same app and bundled applets, debuggable, and it accepts development installs from the applet tools. It installs beside the app. Install it to build applets |
 | `genesis-<version>.aab` | The Android App Bundle of the app, for app stores |
 | `genesis-<version>-native-symbols.zip` | The unstripped native libraries, for reading crash reports |
+| `genesis-<version>.sigstore.json` | The build provenance attestation of the two APKs and the App Bundle |
 | `SHA256SUMS` | The checksums of the files above |
 
 Check the files you downloaded, then install over `adb` or by opening the APK on the phone:
 
 ```sh
 shasum -a 256 --check --ignore-missing SHA256SUMS
-gh attestation verify genesis-<version>.apk --repo nirvanacp/runtime
+gh attestation verify genesis-<version>.apk --owner nirvanacp --bundle genesis-<version>.sigstore.json
 adb -s <serial> install genesis-<version>.apk
 ```
+
+The attestation bundle on the release lets anyone with the GitHub CLI check that a file was built by the Genesis release workflow. The attestations are stored in the repository that builds the app, which is private, so `gh attestation verify genesis-<version>.apk --repo nirvanacp/runtime`, without `--bundle`, works only for members of the `nirvanacp` organization.
 
 A version with a `-`, such as `0.3.0-beta.1`, is published as a prerelease. Genesis runs on Android 8.0 (API 26) and later.
 
@@ -119,7 +122,7 @@ Genesis opens the applet's websites in up to three contexts, hidden while the ap
 
 ### Installing the APK
 
-Genesis needs Android 8.0 (API 26) or later. Pick the APK from the [releases page](https://github.com/nirvanacp/runtime/releases) by what you do:
+Genesis needs Android 8.0 (API 26) or later. Pick the APK from the [Genesis releases page](https://github.com/nirvanacp/genesis/releases) by what you do:
 
 | You want to | Install | Package |
 | --- | --- | --- |
@@ -275,7 +278,7 @@ Without all four, `release` is unsigned and `developer` is signed with the debug
 
 ### Releases
 
-A tag `v<versionName>` runs [app-release.yml](.github/workflows/app-release.yml). It checks this repository out to `runtime/` and Let, at the tag that this repository's `package.json` version names, to `let/` beside it, runs the checks, builds `assembleRelease`, `bundleRelease` and `assembleDeveloper`, signs them with the key in the repository's secrets, and publishes the files listed under [download](#download) as a GitHub release with build provenance attestations. Running the workflow by hand from a branch is a dry run: it signs with a throwaway key and keeps the files as a workflow artifact.
+A merge to `main` runs [app-release.yml](.github/workflows/app-release.yml), which releases `versionName` from `android/app/build.gradle.kts` unless this repository already has the tag `v<versionName>`. It checks this repository out to `runtime/` and Let, at the tag that this repository's `package.json` version names, to `let/` beside it, runs the checks, builds `assembleRelease`, `bundleRelease` and `assembleDeveloper`, signs them with the key in the repository's secrets, makes the build provenance attestations, and publishes the files listed under [download](#download) as a GitHub release of the public repository [nirvanacp/genesis](https://github.com/nirvanacp/genesis) with the secret `GENESIS_RELEASES_TOKEN`. It then tags the commit `v<versionName>` here. A merge that leaves `versionName` unchanged releases nothing. Running the workflow by hand on `main` releases the same way; from another branch it is a dry run: it signs with a throwaway key and keeps the files as a workflow artifact.
 
 ### Applets in the app
 
@@ -329,8 +332,8 @@ What works today, on Android emulators and a physical Samsung phone:
 - up to three website contexts per applet, on WebView or GeckoView;
 - applet storage, HTTPS services with pinned certificates, and servelets on the phone;
 - installing applets from GitHub releases or bundle files, with review and updates;
-- a release workflow that builds the signed app, the App Bundle and Genesis Dev from a tag;
-- the Let packages ready to publish to npm from a tag of the Let repository;
+- a release workflow that builds the signed app, the App Bundle and Genesis Dev when a new version reaches `main`;
+- the Let packages ready to publish to npm when a new version reaches `main` of the Let repository;
 - browser features inside applets, including downloads, file uploads, popups, HTTP authentication and permission prompts.
 
 Not done yet:
