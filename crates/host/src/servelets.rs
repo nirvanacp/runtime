@@ -1,24 +1,31 @@
 //! Local servelets: an applet's backend, a wasm module that runs on the phone.
 //!
-//! A servelet is its `servelet.json` id plus the SHA-256 of its module. Every applet that bundles
-//! the same servelet shares one running instance and one SQLite database, at
-//! `<files>/servelets/_shared/<id>/<sha256>/data.sqlite3`; `_` is not allowed in an applet id, so
-//! the folder cannot meet an applet's. A different module is a different servelet, with its own
-//! instance and database. Each request carries the requesting applet's id as its `caller`, so the
-//! servelet can keep each applet's data to that applet.
+//! A servelet has one SQLite database per `servelet.json` id, at
+//! `<files>/servelets/_shared/<id>/data.sqlite3`; `_` is not allowed in an applet id, so the
+//! folder cannot meet an applet's. Every applet that bundles a servelet of that id uses it, and a
+//! newer build of the module opens the same database, whose own schema migrations bring it up to
+//! date. Running instances and compiled modules are keyed by the id and the module's SHA-256, so
+//! applets that bundle the same build share one instance. Each request carries the requesting
+//! applet's id as its `caller`, so the servelet can keep each applet's data to that applet.
 //!
 //! One worker thread, `genesis-servelet`, owns every running servelet. It opens one at its first
 //! request, compiles each module once, and answers a job with the JSON of a `ServiceResponse` or
 //! `ServiceFailed` shell event, which the shell relays back to `dispatch`, so a local reply
 //! finishes the operation the same way a remote one does.
 //!
-//! Earlier versions kept one database per applet at `<files>/servelets/<applet>/<service>/`. The
-//! first request of an applet to a servelet whose shared database does not exist yet moves that
-//! applet's old database into its place. Old databases of other applets stay where they are; the
-//! worker logs each once.
+//! Earlier versions kept a database per build at `_shared/<id>/<sha256>/`; the first use of an id
+//! moves the one of the running build, else the most recently changed, to `_shared/<id>/` and
+//! merges the others into it. Before that, each applet had its own database at
+//! `<servelets>/<applet>/<service>/`; an applet's first request merges it into the shared one. A
+//! merge first opens both databases with the running module, so its migrations give them the same
+//! schema, then copies in one transaction every row the shared database lacks, table by table,
+//! and gives the rows of an `owner` column left empty to the applet the old file belonged to. Only
+//! after the commit is the old file renamed to `data.sqlite3.merged`; a failed merge leaves it in
+//! place and is logged once.
 use crate::sink::{EventSink, Logger, deliver};
 use genesis_contracts::{ErrorCode, ShellEvent};
-use genesis_servelet_runtime::{Compiled, Failure, Level, Limits, Request, Servelet};
+use genesis_servelet_runtime::{Compiled, Failure, Level, Limits, Log, Request, Servelet};
+use rusqlite::{Connection, TransactionBehavior};
 use std::{
     collections::{BTreeMap, BTreeSet},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -27,7 +34,7 @@ use std::{
         Arc, Mutex, OnceLock,
         mpsc::{Sender, channel},
     },
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 
 /// Requests waiting for the worker, at most; one more is refused with `QuotaExceeded`.
@@ -40,6 +47,10 @@ const INSTANCES_MAX: usize = 3;
 const MODULES_MAX: usize = 3;
 /// The folder of the shared databases inside the worker's root.
 const SHARED: &str = "_shared";
+/// A servelet's database file in its folder.
+const DATABASE: &str = "data.sqlite3";
+/// Added to an old database file once its rows are in the shared one.
+const MERGED: &str = ".merged";
 /// The method of the host's erase request: the servelet deletes the caller's data. Applets cannot
 /// send it, because `services::route` takes only the HTTP methods.
 const ERASE: &str = "ERASE";
@@ -54,7 +65,7 @@ pub struct LocalServelet {
 }
 
 impl LocalServelet {
-    /// The same servelet: the same id and module.
+    /// The same build: the same id and module, so one running instance serves both.
     pub fn same(&self, other: &LocalServelet) -> bool {
         self.id == other.id && self.sha256 == other.sha256
     }
@@ -63,8 +74,9 @@ impl LocalServelet {
         format!("{}@{}", self.id, &self.sha256[..8.min(self.sha256.len())])
     }
 
+    /// The folder of the database every build of this id uses.
     fn directory(&self, root: &Path) -> PathBuf {
-        root.join(SHARED).join(&self.id).join(&self.sha256)
+        root.join(SHARED).join(&self.id)
     }
 }
 
@@ -79,7 +91,7 @@ pub struct ServeletJob {
 /// One applet's servelet that `erase_applet` clears.
 pub struct ErasedServelet {
     pub servelet: LocalServelet,
-    /// Another installed applet bundles the same servelet, so only this applet's data goes.
+    /// Another installed applet bundles a servelet of the same id, so only this applet's data goes.
     pub shared: bool,
 }
 
@@ -90,9 +102,8 @@ enum Message {
     Drop(String),
     /// Deletes the applet's data in its servelets and its databases from earlier versions.
     Erase(String, Vec<ErasedServelet>),
-    /// A servelet no installed applet bundles any more. Its database moves to `to` when nothing
-    /// is there yet, so an update keeps its data; without `to` it is deleted.
-    Retire { from: LocalServelet, to: Option<LocalServelet> },
+    /// No installed applet bundles a servelet of this id any more: its database is deleted.
+    Retire(LocalServelet),
 }
 
 struct Instance {
@@ -130,7 +141,14 @@ pub fn start(root: PathBuf, sink: Arc<dyn EventSink>, logger: Arc<dyn Logger>) -
     std::thread::Builder::new()
         .name("genesis-servelet".into())
         .spawn(move || {
-            let mut worker = Worker { root, logger, instances: Vec::new(), modules: Vec::new(), legacy_logged: BTreeSet::new() };
+            let mut worker = Worker {
+                root,
+                logger,
+                instances: Vec::new(),
+                modules: Vec::new(),
+                prepared: BTreeSet::new(),
+                unmerged: BTreeSet::new(),
+            };
             for message in receiver {
                 match message {
                     Message::Handle(job, generation) => {
@@ -156,7 +174,7 @@ pub fn start(root: PathBuf, sink: Arc<dyn EventSink>, logger: Arc<dyn Logger>) -
                             worker.log(Level::Error, &format!("erasing the servelet data of {applet_id} failed"));
                         }
                     }
-                    Message::Retire { from, to } => worker.retire(&from, to.as_ref()),
+                    Message::Retire(servelet) => worker.retire(&servelet),
                 }
             }
         })
@@ -212,10 +230,10 @@ pub fn erase_applet(applet_id: &str, servelets: Vec<ErasedServelet>) {
     }
 }
 
-/// `from` is no longer bundled by any installed applet; see `Message::Retire`.
-pub fn retire(from: LocalServelet, to: Option<LocalServelet>) {
+/// No installed applet bundles a servelet of this id any more; see `Message::Retire`.
+pub fn retire(servelet: LocalServelet) {
     if let Some(messages) = MESSAGES.get() {
-        let _ = messages.send(Message::Retire { from, to });
+        let _ = messages.send(Message::Retire(servelet));
     }
 }
 
@@ -226,8 +244,10 @@ struct Worker {
     instances: Vec<Instance>,
     /// By module SHA-256, most recently used last.
     modules: Vec<(String, Compiled)>,
-    /// Old per-applet databases already reported as left behind.
-    legacy_logged: BTreeSet<PathBuf>,
+    /// Servelet ids whose databases from per-build folders were already looked for.
+    prepared: BTreeSet<String>,
+    /// Old databases whose merge failed; they are tried again after a restart.
+    unmerged: BTreeSet<PathBuf>,
 }
 
 impl Worker {
@@ -284,6 +304,7 @@ impl Worker {
             self.instances.push(instance);
             return Ok(self.instances.len() - 1);
         }
+        self.prepare(servelet);
         if self.instances.len() >= INSTANCES_MAX {
             self.instances.remove(0);
         }
@@ -291,12 +312,16 @@ impl Worker {
         let directory = servelet.directory(&self.root);
         std::fs::create_dir_all(&directory)
             .map_err(|e| Failure::Unavailable(format!("cannot create its data directory: {e}")))?;
-        let name = servelet.name();
-        let logger = self.logger.clone();
-        let lines = Box::new(move |level: Level, line: &str| logger.servelet_line(level, &format!("{name}: {line}")));
-        let opened = Servelet::open_compiled(&compiled, &directory.join("data.sqlite3"), Limits::default(), lines)?;
+        let opened = Servelet::open_compiled(&compiled, &directory.join(DATABASE), Limits::default(), self.lines(servelet))?;
         self.instances.push(Instance { servelet_ref: servelet.clone(), users: BTreeSet::new(), servelet: opened });
         Ok(self.instances.len() - 1)
+    }
+
+    /// The servelet's log lines, named after its build.
+    fn lines(&self, servelet: &LocalServelet) -> Log {
+        let name = servelet.name();
+        let logger = self.logger.clone();
+        Box::new(move |level: Level, line: &str| logger.servelet_line(level, &format!("{name}: {line}")))
     }
 
     /// The compiled module, compiled at its first use.
@@ -316,47 +341,88 @@ impl Worker {
         Ok(compiled)
     }
 
-    /// Moves the applet's database from earlier versions into the shared place when that is
-    /// still empty; otherwise reports it once and leaves it.
-    fn adopt_legacy(&mut self, job: &ServeletJob) {
-        let legacy = self.root.join(&job.applet_id).join(&job.service_id);
-        let old = legacy.join("data.sqlite3");
-        if !old.is_file() || self.instances.iter().any(|i| i.servelet_ref.same(&job.servelet)) {
+    /// Moves the databases of earlier versions, kept per build in `_shared/<id>/<sha256>/`, to the
+    /// one database of the id, once per id: the one of this build, else the most recently changed,
+    /// moves; the others merge into it.
+    fn prepare(&mut self, servelet: &LocalServelet) {
+        if !self.prepared.insert(servelet.id.clone()) {
             return;
         }
-        let directory = job.servelet.directory(&self.root);
-        let new = directory.join("data.sqlite3");
-        if new.exists() {
-            if self.legacy_logged.insert(old.clone()) {
-                self.log(
-                    Level::Warn,
-                    &format!(
-                        "{}: the old database of {}/{} stays at {} because the shared one already exists",
-                        job.servelet.name(),
-                        job.applet_id,
-                        job.service_id,
-                        old.display()
-                    ),
-                );
+        let directory = servelet.directory(&self.root);
+        let Ok(entries) = std::fs::read_dir(&directory) else { return };
+        let mut builds: Vec<(bool, SystemTime, PathBuf)> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.join(DATABASE).is_file())
+            .map(|path| {
+                let current = path.file_name().is_some_and(|name| *name == *servelet.sha256);
+                let changed = std::fs::metadata(path.join(DATABASE)).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+                (current, changed, path)
+            })
+            .collect();
+        builds.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+        for (_, _, build) in builds {
+            if directory.join(DATABASE).exists() {
+                self.merge(servelet, &build.join(DATABASE), None);
+                continue;
             }
+            match move_database(&build, &directory) {
+                Ok(()) => {
+                    let _ = std::fs::remove_dir(&build);
+                    self.log(Level::Info, &format!("{}: moved the database of {} to {}", servelet.name(), build.display(), directory.display()));
+                }
+                Err(e) => self.log(Level::Error, &format!("{}: cannot move the database of {}: {e}", servelet.name(), build.display())),
+            }
+        }
+    }
+
+    /// Merges the applet's database from the per-applet layout of earlier versions into the
+    /// shared one; see the module documentation.
+    fn adopt_legacy(&mut self, job: &ServeletJob) {
+        let old = self.root.join(&job.applet_id).join(&job.service_id).join(DATABASE);
+        if !old.is_file() || self.unmerged.contains(&old) {
             return;
         }
-        let moved = std::fs::create_dir_all(&directory).and_then(|()| {
+        self.prepare(&job.servelet);
+        self.merge(&job.servelet, &old, Some(&job.applet_id));
+    }
+
+    /// Copies the rows of the old database at `old` that the servelet's database lacks into it,
+    /// in one transaction, and then renames `old` to `data.sqlite3.merged`. `owner` is the applet
+    /// the old database belonged to: rows of an `owner` column left empty become its.
+    fn merge(&mut self, servelet: &LocalServelet, old: &Path, owner: Option<&str>) {
+        let name = servelet.name();
+        let directory = servelet.directory(&self.root);
+        let shared = directory.join(DATABASE);
+        let merged = (|| -> Result<usize, String> {
+            let compiled = self.compiled(servelet).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&directory).map_err(|e| format!("cannot create {}: {e}", directory.display()))?;
+            // No other connection writes while the rows move.
+            self.instances.retain(|i| i.servelet_ref.id != servelet.id);
+            // Opening runs the module's migrations, which bring both to its schema.
+            for path in [old, shared.as_path()] {
+                Servelet::open_compiled(&compiled, path, Limits::default(), self.lines(servelet))
+                    .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+            }
+            let rows = merge_database(&shared, old, owner).map_err(|e| e.to_string())?;
             for suffix in ["", "-wal", "-shm"] {
-                let from = legacy.join(format!("data.sqlite3{suffix}"));
+                let from = PathBuf::from(format!("{}{suffix}", old.display()));
                 if from.exists() {
-                    std::fs::rename(&from, directory.join(format!("data.sqlite3{suffix}")))?;
+                    std::fs::rename(&from, format!("{}{MERGED}{suffix}", old.display()))
+                        .map_err(|e| format!("merged its rows, but cannot rename {}: {e}", from.display()))?;
                 }
             }
-            Ok(())
-        });
-        match moved {
-            Ok(()) => {
-                let _ = std::fs::remove_dir(&legacy);
-                let _ = std::fs::remove_dir(self.root.join(&job.applet_id));
-                self.log(Level::Info, &format!("{}: moved the database of {}/{} to the shared one", job.servelet.name(), job.applet_id, job.service_id));
+            Ok(rows)
+        })();
+        match merged {
+            Ok(rows) => {
+                self.log(Level::Info, &format!("{name}: merged {rows} rows of {} into the shared database; the old file is now {}{MERGED}", old.display(), old.display()));
             }
-            Err(e) => self.log(Level::Error, &format!("{}: cannot move the database of {}/{}: {e}", job.servelet.name(), job.applet_id, job.service_id)),
+            Err(e) => {
+                if self.unmerged.insert(old.to_path_buf()) {
+                    self.log(Level::Error, &format!("{name}: the old database {} stays: {e}", old.display()));
+                }
+            }
         }
     }
 
@@ -377,13 +443,14 @@ impl Worker {
             let servelet = &erased.servelet;
             let directory = servelet.directory(&self.root);
             if !erased.shared {
-                self.close(servelet);
+                self.instances.retain(|i| i.servelet_ref.id != servelet.id);
                 if let Err(e) = remove_dir(&directory) {
                     self.log(Level::Error, &format!("{}: cannot delete its database: {e}", servelet.name()));
                 }
                 continue;
             }
-            if !directory.join("data.sqlite3").exists() {
+            self.prepare(servelet);
+            if !directory.join(DATABASE).exists() {
                 continue;
             }
             let request = Request { method: ERASE.into(), path: "/".into(), body: None, caller: applet_id.into() };
@@ -410,28 +477,95 @@ impl Worker {
         }
     }
 
-    fn retire(&mut self, from: &LocalServelet, to: Option<&LocalServelet>) {
-        self.close(from);
-        let old = from.directory(&self.root);
-        if !old.exists() {
-            return;
-        }
-        let Some(to) = to else {
-            if let Err(e) = remove_dir(&old) {
-                self.log(Level::Error, &format!("{}: cannot delete its database: {e}", from.name()));
-            }
-            return;
-        };
-        let new = to.directory(&self.root);
-        if new.exists() {
-            self.log(Level::Warn, &format!("{}: kept its database at {}; {} already has one", from.name(), old.display(), to.name()));
-            return;
-        }
-        match std::fs::rename(&old, &new) {
-            Ok(()) => self.log(Level::Info, &format!("{}: its database moved to {}", from.name(), to.name())),
-            Err(e) => self.log(Level::Error, &format!("{}: cannot move its database to {}: {e}", from.name(), to.name())),
+    fn retire(&mut self, servelet: &LocalServelet) {
+        self.instances.retain(|i| i.servelet_ref.id != servelet.id);
+        if let Err(e) = remove_dir(&servelet.directory(&self.root)) {
+            self.log(Level::Error, &format!("{}: cannot delete its database: {e}", servelet.name()));
         }
     }
+}
+
+/// Moves `data.sqlite3` and its journal files from one folder to another.
+fn move_database(from: &Path, to: &Path) -> std::io::Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let file = from.join(format!("{DATABASE}{suffix}"));
+        if file.exists() {
+            std::fs::rename(&file, to.join(format!("{DATABASE}{suffix}")))?;
+        }
+    }
+    Ok(())
+}
+
+/// A column of a table, as `PRAGMA table_info` gives it: name, declared type and primary key
+/// position (0 when not part of it).
+type Column = (String, String, i64);
+
+/// Copies the rows of `old` that `shared` lacks into it, in one transaction, and returns how
+/// many. Both must be at the same schema version with the same tables and columns. A row whose
+/// key `shared` already has stays as `shared` has it. A table keyed by an integer id is refused,
+/// because the same id may name different rows in the two files. With `owner`, an `owner` column
+/// left NULL in the copied rows' keys is set to it.
+fn merge_database(shared: &Path, old: &Path, owner: Option<&str>) -> Result<usize, String> {
+    let mut db = Connection::open(shared).map_err(|e| e.to_string())?;
+    db.busy_timeout(std::time::Duration::from_secs(1)).map_err(|e| e.to_string())?;
+    db.execute_batch("PRAGMA foreign_keys = ON").map_err(|e| e.to_string())?;
+    db.execute("ATTACH DATABASE ?1 AS old", [old.to_string_lossy()]).map_err(|e| e.to_string())?;
+    let version = |schema: &str| db.query_row(&format!("PRAGMA {schema}.user_version"), [], |row| row.get::<_, i64>(0));
+    let (new_version, old_version) = (version("main").map_err(|e| e.to_string())?, version("old").map_err(|e| e.to_string())?);
+    if new_version != old_version {
+        return Err(format!("its schema version is {old_version}, the shared one's {new_version}"));
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    let rows = copy_tables(&tx, owner).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    db.execute_batch("DETACH DATABASE old").map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+fn copy_tables(db: &Connection, owner: Option<&str>) -> Result<usize, String> {
+    let tables = {
+        let mut statement = db
+            .prepare("SELECT name FROM old.sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid")
+            .map_err(|e| e.to_string())?;
+        statement.query_map([], |row| row.get::<_, String>(0)).and_then(Iterator::collect::<Result<Vec<String>, _>>).map_err(|e| e.to_string())?
+    };
+    let mut rows = 0;
+    for table in tables {
+        let columns = table_columns(db, "main", &table)?;
+        if columns.is_empty() || columns != table_columns(db, "old", &table)? {
+            return Err(format!("table {table} differs between the two files"));
+        }
+        let keys: Vec<&Column> = columns.iter().filter(|c| c.2 > 0).collect();
+        if keys.len() == 1 && keys[0].1.eq_ignore_ascii_case("INTEGER") {
+            return Err(format!("table {table} is keyed by an integer id, which may name different rows in the two files"));
+        }
+        let quoted = |names: &mut dyn Iterator<Item = &String>| names.map(|n| format!("\"{}\"", n.replace('"', "\"\""))).collect::<Vec<_>>().join(", ");
+        let table_name = format!("\"{}\"", table.replace('"', "\"\""));
+        let list = quoted(&mut columns.iter().map(|c| &c.0));
+        rows += db
+            .execute(&format!("INSERT OR IGNORE INTO main.{table_name} ({list}) SELECT {list} FROM old.{table_name} EXCEPT SELECT {list} FROM main.{table_name}"), [])
+            .map_err(|e| format!("table {table}: {e}"))?;
+        if let Some(owner) = owner
+            && !keys.is_empty()
+            && columns.iter().any(|c| c.0 == "owner")
+        {
+            let key_list = quoted(&mut keys.iter().map(|c| &c.0));
+            db.execute(
+                &format!("UPDATE main.{table_name} SET owner = ?1 WHERE owner IS NULL AND ({key_list}) IN (SELECT {key_list} FROM old.{table_name})"),
+                [owner],
+            )
+            .map_err(|e| format!("table {table}: {e}"))?;
+        }
+    }
+    Ok(rows)
+}
+
+fn table_columns(db: &Connection, schema: &str, table: &str) -> Result<Vec<Column>, String> {
+    let mut statement = db.prepare(&format!("SELECT name, type, pk FROM pragma_table_info(?1, '{schema}') ORDER BY cid")).map_err(|e| e.to_string())?;
+    statement
+        .query_map([table], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .and_then(Iterator::collect::<Result<Vec<Column>, _>>)
+        .map_err(|e| e.to_string())
 }
 
 fn remove_dir(directory: &Path) -> std::io::Result<()> {

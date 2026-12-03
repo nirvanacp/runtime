@@ -194,13 +194,15 @@ impl Applets {
         }
     }
 
-    /// Another installed applet's copy of `servelet` (same id and module), when one bundles it.
+    /// Another installed applet's servelet of the same id, which shares its database, when one
+    /// bundles it; a copy of the same module comes first.
     pub fn shared_copy(&self, applet_id: &str, servelet: &LocalServelet) -> Option<LocalServelet> {
         self.installed
             .keys()
             .filter(|other| other.as_str() != applet_id)
             .flat_map(|other| self.servelets_of(other))
-            .find(|s| s.same(servelet))
+            .filter(|s| s.id == servelet.id)
+            .max_by_key(|s| s.same(servelet))
     }
 
     /// The absolute path of the current revision's icon, when its manifest names one that exists.

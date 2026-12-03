@@ -849,32 +849,30 @@ impl Host {
         self.show_launcher();
     }
 
-    /// After an install, a servelet of the old revision that no installed applet bundles any more
-    /// is retired: its database moves to the new revision's servelet of the same id, when that
-    /// has none yet, and is deleted when the new revision has no servelet of that id.
+    /// After an install, a servelet id the old revision bundled and no installed applet bundles
+    /// any more is retired, which deletes its database. A newer build of the same id keeps it.
     fn retire_servelets(&mut self, applet_id: &str, before: Vec<LocalServelet>) {
         let after = self.applets.servelets_of(applet_id);
-        let mut seen: Vec<LocalServelet> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
         for old in before {
-            if seen.iter().any(|s| s.same(&old)) {
+            if seen.contains(&old.id) {
                 continue;
             }
-            seen.push(old.clone());
-            if after.iter().any(|s| s.same(&old)) || self.applets.shared_copy(applet_id, &old).is_some() {
+            seen.push(old.id.clone());
+            if after.iter().any(|s| s.id == old.id) || self.applets.shared_copy(applet_id, &old).is_some() {
                 continue;
             }
-            let to = after.iter().find(|s| s.id == old.id).cloned();
-            servelets::retire(old, to);
+            servelets::retire(old);
         }
     }
 
-    /// Deletes the applet's data in its servelets and its kept watch values. A servelet only
+    /// Deletes the applet's data in its servelets and its kept watch values. A servelet id only
     /// this applet bundles loses its database; a shared one deletes the applet's own data, and
     /// runs from another applet's copy of the module, since this applet's files may go next.
     fn erase_servelets(&mut self, applet_id: &str) {
         let mut erased: Vec<ErasedServelet> = Vec::new();
         for servelet in self.applets.servelets_of(applet_id) {
-            if erased.iter().any(|e| e.servelet.same(&servelet)) {
+            if erased.iter().any(|e| e.servelet.id == servelet.id) {
                 continue;
             }
             erased.push(match self.applets.shared_copy(applet_id, &servelet) {
