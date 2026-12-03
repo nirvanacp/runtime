@@ -23,8 +23,6 @@ mod store;
 mod watches;
 mod writer;
 
-mod android;
-
 use genesis_contracts::{ShellCommand, ShellEvent};
 use host::Host;
 pub use sink::{EventSink, Level, Logger};

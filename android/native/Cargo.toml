@@ -1,0 +1,16 @@
+[package]
+name = "genesis-host-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The library the Android shell loads: System.loadLibrary("genesis_host").
+[lib]
+name = "genesis_host"
+crate-type = ["cdylib"]
+
+[dependencies]
+genesis-host = { path = "../../crates/host" }
+jni = "=0.22.4"

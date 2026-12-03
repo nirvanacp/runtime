@@ -131,7 +131,7 @@ androidComponents {
             workspace.set(workspaceRoot)
             inputs.files(fileTree(workspaceRoot) {
                 include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "package.json", "package-lock.json",
-                    ".nvmrc", "tools/**", "android/tools/**", "crates/**", "genesis.workspace.json", "genesis.packages.json")
+                    ".nvmrc", "tools/**", "android/tools/**", "crates/**", "genesis.workspace.json", "genesis.packages.json", "android/native/**")
                 exclude("**/node_modules/**", "**/target/**")
             })
             inputs.files(fileTree(letDirectory) {

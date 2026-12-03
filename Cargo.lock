@@ -117,11 +117,18 @@ version = "0.2.0"
 dependencies = [
  "genesis-contracts",
  "genesis-servelet-runtime",
- "jni",
  "rusqlite",
  "serde",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "genesis-host-android"
+version = "0.2.0"
+dependencies = [
+ "genesis-host",
+ "jni",
 ]
 
 [[package]]
