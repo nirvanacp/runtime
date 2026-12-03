@@ -38,6 +38,9 @@ import org.mozilla.geckoview.WebExtension;
 final class GeckoPage implements WebsitePage {
     /** How long a page that took a link click has to start moving before the URL loads anyway. */
     private static final long LINK_FALLBACK_MS = 1000;
+    /** Android killing a page's content process this many times within KILL_WINDOW_MS ends it as a crash does. */
+    private static final int KILLS = 3;
+    private static final long KILL_WINDOW_MS = 60_000;
     /** The cache folder chosen files are copied into for upload. */
     private static final String UPLOADS = "gecko-uploads";
     private static final java.util.concurrent.ExecutorService UPLOAD_WORKER = java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -76,6 +79,12 @@ final class GeckoPage implements WebsitePage {
     private boolean destroyed;
     /** The website's own dialog (alert, confirm, prompt) on screen; null when none. */
     private android.app.Dialog dialog;
+    /** The session's last saved state, which a session whose content process Android killed is restored from. */
+    private GeckoSession.SessionState saved;
+    /** Android killed the content process; the session restores when the page is next needed. */
+    private boolean killed;
+    /** When Android killed this page's content process recently, oldest first. */
+    private final java.util.ArrayDeque<Long> kills = new java.util.ArrayDeque<>();
     /** Where the view sat before the website took the full screen; null when not full screen. */
     private ViewGroup fullParent;
     private int fullIndex;
@@ -135,6 +144,7 @@ final class GeckoPage implements WebsitePage {
     private void whenReady(Runnable load) {
         if (waiting != null) waiting.add(load);
         else if (!destroyed) {
+            revive();
             if (!session.isOpen()) session.open(GeckoEngine.runtime(activity));
             load.run();
         }
@@ -174,17 +184,23 @@ final class GeckoPage implements WebsitePage {
     @Override public void go(int delta, Runnable unmoved) {
         int target = history.index() + delta;
         if (history.index() < 0 || target < 0 || target >= history.size()) { main.post(unmoved); return; }
+        revive();
         expectedIndex = target;
         session.gotoHistoryIndex(target);
     }
 
-    @Override public void reload() { session.reload(); }
+    /** A killed session's restore is its reload. */
+    @Override public void reload() {
+        if (killed) revive();
+        else session.reload();
+    }
 
     @Override public History history() { return history; }
 
     @Override public boolean canGoBack() { return canGoBack; }
 
     @Override public void goBack() {
+        revive();
         if (history.index() > 0) expectedIndex = history.index() - 1;
         session.goBack();
     }
@@ -208,6 +224,7 @@ final class GeckoPage implements WebsitePage {
 
     /** A hidden page loses focus, its page tree for accessibility services and its open dialog. */
     @Override public void setRevealed(boolean revealed) {
+        if (revealed) revive();
         if (!revealed) view.clearFocus();
         session.setFocused(revealed);
         session.getAccessibility().setView(revealed ? view : null);
@@ -217,8 +234,49 @@ final class GeckoPage implements WebsitePage {
     @Override public void setActivity(String level) {
         if (level.equals(this.level)) return;
         this.level = level;
+        if (!"resting".equals(level)) revive();
         session.setActive(!"resting".equals(level));
         view.setVisibility("awake".equals(level) ? View.VISIBLE : View.INVISIBLE);
+    }
+
+    /**
+     * Android killed this page's content process, as its low-memory killer does to a background
+     * session; the applet's other pages live on. A page in use (shown, a popup, or not resting)
+     * restores at once; a resting one when it is next shown, woken or moved. Killed again and again
+     * within KILL_WINDOW_MS, the page is gone as after a crash, and the host retires the applet.
+     */
+    private void killed() {
+        if (destroyed) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        kills.addLast(now);
+        while (now - kills.peekFirst() > KILL_WINDOW_MS) kills.removeFirst();
+        if (kills.size() >= KILLS) { listener.rendererGone(page); return; }
+        killed = true;
+        port = null;
+        bound = false;
+        following = null;
+        closeDialog();
+        if (page.opener != null || page.isRevealed() || !"resting".equals(level)) main.post(this::revive);
+    }
+
+    /**
+     * Reopens a killed session at its last saved state, or reloads its last URL, quietly: the
+     * restored document reports as a reload of the current entry, and its bridge connects again.
+     */
+    private void revive() {
+        if (!killed || destroyed) return;
+        killed = false;
+        view.releaseSession();
+        if (!session.isOpen()) session.open(GeckoEngine.runtime(activity));
+        view.setSession(session);
+        session.getAccessibility().setView(page.isRevealed() ? view : null);
+        session.setActive(!"resting".equals(level));
+        session.setFocused(page.isRevealed());
+        GeckoEngine.extension(activity, extension -> {
+            if (!destroyed) session.getWebExtensionController().setMessageDelegate(extension, new Bridge(), "genesis");
+        }, () -> { if (!destroyed) listener.rendererGone(page); });
+        if (saved != null) session.restoreState(saved);
+        else if (url != null) session.loadUri(url);
     }
 
     /** GeckoView has no per-page switch for images, so its pages always load in full. */
@@ -409,6 +467,8 @@ final class GeckoPage implements WebsitePage {
 
         /** A load that ended without a commit, such as a download, leaves the next commit in the same document. */
         @Override public void onPageStop(GeckoSession s, boolean success) { startedSinceCommit = false; }
+
+        @Override public void onSessionStateChange(GeckoSession s, GeckoSession.SessionState state) { saved = state; }
     }
 
     /**
@@ -434,7 +494,8 @@ final class GeckoPage implements WebsitePage {
     private final class Content implements GeckoSession.ContentDelegate {
         @Override public void onCrash(GeckoSession s) { listener.rendererGone(page); }
 
-        @Override public void onKill(GeckoSession s) { listener.rendererGone(page); }
+        /** Android reclaimed the content process, which is not a failure of the page; see `killed`. */
+        @Override public void onKill(GeckoSession s) { killed(); }
 
         @Override public void onCloseRequest(GeckoSession s) { if (page.opener != null) listener.closeWindow(page); }
 
