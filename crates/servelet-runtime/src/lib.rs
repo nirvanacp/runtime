@@ -449,11 +449,11 @@ impl Servelet {
         reply
     }
 
-    /// Allocates and handles one message. The allocation gets one slice of fuel, the handler the
-    /// request's whole budget.
+    /// Allocates and handles one message. Each gets the request's budget in slices, and both stop
+    /// at the request's deadline, so an allocation that starts a garbage collection still runs.
     fn call(&mut self, message: &[u8], limits: &Limits) -> Result<Response, Failure> {
         let len = message.len() as i32;
-        let ptr = run(&mut self.store, &self.alloc, len, FUEL_SLICE.min(limits.fuel))?;
+        let ptr = run(&mut self.store, &self.alloc, len, limits.fuel)?;
         memory::write(self.memory, &mut self.store, ptr as u32, message)
             .map_err(|e| failure(&e))?;
         let packed = run(&mut self.store, &self.handle, (ptr, len), limits.fuel)? as u64;
