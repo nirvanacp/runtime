@@ -118,16 +118,15 @@ impl Host {
     }
 
     /// A message of the page's watch stream: a snapshot with data, an error or a patch makes the
-    /// subscription live, and every message goes to the store, as `bytes`, its data as JSON, which
-    /// the store thread parses. A snapshot that read nothing does
+    /// subscription live, and every message goes to the store, as `data`, the page's own JSON,
+    /// which the store thread parses. A snapshot that read nothing (`read_nothing`) does
     /// not: the page may not have rendered yet, so the store's answer still reaches the
     /// foreground, which holds it as it holds a kept value that came first. One the store's queue
     /// cannot take drops the stream's value there and asks the page for a fresh snapshot.
     #[allow(clippy::too_many_arguments)]
-    pub fn watch_emitted(&mut self, applet_id: &str, context: &str, stream: &str, kind: EmitKind, seq: u64, view: &Value, url: &str, data: &Value, bytes: Vec<u8>) {
+    pub fn watch_emitted(&mut self, applet_id: &str, context: &str, stream: &str, kind: EmitKind, seq: u64, view: &Value, url: &str, read_nothing: bool, data: &[u8]) {
         let Some(session) = self.contexts.sessions.get_mut(applet_id) else { return };
         let Some(subscription) = session.subscriptions.get_mut(&(context.to_string(), stream.to_string())) else { return };
-        let read_nothing = data.get("status").and_then(Value::as_str) == Some("ready") && store::empty(data);
         if kind == EmitKind::Patch || (kind == EmitKind::Snapshot && !read_nothing) {
             subscription.live = true;
         }
@@ -142,7 +141,7 @@ impl Host {
             generation: view["generation"].as_u64().unwrap_or(0),
             n: view["n"].as_u64().unwrap_or(0),
             seq,
-            data: bytes,
+            data: data.to_vec(),
             persist,
         });
         let stream_key = (applet_id.to_string(), context.to_string(), stream.to_string());

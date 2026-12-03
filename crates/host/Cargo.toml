@@ -9,7 +9,7 @@ license.workspace = true
 [dependencies]
 genesis-contracts = { path = "../contracts" }
 genesis-servelet-runtime = { path = "../servelet-runtime" }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 url.workspace = true
 serde.workspace = true
 rusqlite.workspace = true
