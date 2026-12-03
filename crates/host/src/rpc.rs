@@ -252,7 +252,9 @@ impl Host {
                 }
                 let op_id = begin(self);
                 let local = self.applets.local_servelet(applet_id, &service_id);
-                match services::route(&manifest, local, op_id, ServiceCall { service_id, path, method, body }) {
+                let applets = &self.applets;
+                let installed = |servelet: &servelets::LocalServelet| applets.installed_copies(&servelet.id);
+                match services::route(&manifest, local, op_id, ServiceCall { service_id, path, method, body }, installed) {
                     Ok(Route::Remote(command)) => {
                         self.out.push(*command);
                         Outcome::Later

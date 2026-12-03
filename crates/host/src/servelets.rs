@@ -11,7 +11,8 @@
 //! The id comes from the applet's own bundle, so the host decides who may open the shared
 //! database: `members.json` beside it maps each member applet to the module SHA-256 it last ran.
 //! A member may open it with any build, so updates keep their data. Another applet joins only
-//! with the module a member runs now; the first applet to open a database without members joins,
+//! with the module a member last ran or has installed now, so the order in which updated applets
+//! are first opened does not matter; the first applet to open a database without members joins,
 //! which also takes in a database from a version that kept no members. An applet that may not
 //! join gets its own database at `<servelets>/<applet>/<service>/`, and the host logs why.
 //!
@@ -95,6 +96,9 @@ pub struct ServeletJob {
     pub service_id: String,
     pub servelet: LocalServelet,
     pub request: Request,
+    /// Each installed applet that bundles a servelet of this id, to the module SHA-256 its current
+    /// revision bundles, so a member updated but not yet run admits the applets that match it.
+    pub installed: BTreeMap<String, String>,
 }
 
 /// One applet's servelet that `erase_applet` clears.
@@ -324,7 +328,10 @@ impl Worker {
             Some(sha256) if *sha256 == servelet.sha256 => return directory.join(DATABASE),
             // A member that changed its build, or an applet that joins.
             Some(_) => {}
-            None if members.is_empty() || members.values().any(|sha256| *sha256 == servelet.sha256) => {}
+            None if members.is_empty()
+                || members.iter().any(|(applet, sha256)| {
+                    *sha256 == servelet.sha256 || job.installed.get(applet).is_some_and(|now| *now == servelet.sha256)
+                }) => {}
             None => {
                 if self.refused.insert((job.applet_id.clone(), servelet.id.clone())) {
                     let builds = members.iter().map(|(applet, sha256)| format!("{applet}@{}", &sha256[..8.min(sha256.len())])).collect::<Vec<_>>();

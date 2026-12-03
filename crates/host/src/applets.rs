@@ -194,6 +194,17 @@ impl Applets {
         }
     }
 
+    /// Each installed applet that bundles a servelet of `servelet_id`, to that module's SHA-256.
+    pub fn installed_copies(&self, servelet_id: &str) -> BTreeMap<String, String> {
+        self.installed
+            .keys()
+            .filter_map(|applet| {
+                let copy = self.servelets_of(applet).into_iter().find(|s| s.id == servelet_id)?;
+                Some((applet.clone(), copy.sha256))
+            })
+            .collect()
+    }
+
     /// Another installed applet's servelet of the same id, which shares its database, when one
     /// bundles it; a copy of the same module comes first.
     pub fn shared_copy(&self, applet_id: &str, servelet: &LocalServelet) -> Option<LocalServelet> {

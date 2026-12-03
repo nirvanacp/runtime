@@ -6,6 +6,7 @@ use crate::servelets::{LocalServelet, ServeletJob};
 use genesis_contracts::{ErrorBody, ErrorCode, Manifest, ShellCommand};
 use genesis_servelet_runtime::Request;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
@@ -27,6 +28,7 @@ pub fn route(
     local: Option<&Result<LocalServelet, String>>,
     request_id: u64,
     call: ServiceCall,
+    installed: impl FnOnce(&LocalServelet) -> BTreeMap<String, String>,
 ) -> Result<Route, ErrorBody> {
     let declared = manifest.capabilities.services.as_ref().is_some_and(|s| s.iter().any(|s| s.id == call.service_id));
     if !declared {
@@ -53,6 +55,7 @@ pub fn route(
             servelet: servelet.clone(),
             request: Request { method: call.method, path: call.path, body: call.body, caller: manifest.id.clone() },
             service_id: call.service_id,
+            installed: installed(servelet),
         }))),
         Some(Err(reason)) => {
             Err(ErrorBody::new(ErrorCode::ServiceFailure, format!("Servelet {} is unavailable: {reason}", call.service_id)))
