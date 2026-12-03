@@ -24,9 +24,9 @@
 //! `ServiceFailed` shell event, which the shell relays back to `dispatch`, so a local reply
 //! finishes the operation the same way a remote one does.
 //!
-//! Earlier versions kept a database per build at `_shared/<id>/<sha256>/`; the first use of an id
-//! moves the one of the running build, else the most recently changed, to `_shared/<id>/` and
-//! merges the others into it. Before that, each applet had its own database at
+//! Earlier versions kept a database per build at `_shared/<id>/<sha256>/`; a member's first use of
+//! an id moves the one of the running build, else the most recently changed, to `_shared/<id>/`
+//! and merges the others into it. Before that, each applet had its own database at
 //! `<servelets>/<applet>/<service>/`; a member's first request merges it into the shared one. A
 //! merge first opens both databases with the running module, so its migrations give them the same
 //! schema, then copies in one transaction every row the shared database lacks, table by table,
@@ -280,7 +280,9 @@ impl Worker {
     fn handle(&mut self, job: &ServeletJob) -> ShellEvent {
         let started = Instant::now();
         let database = self.database(job);
+        // Only a member's module opens the shared database, also to merge older databases in.
         if database == job.servelet.directory(&self.root).join(DATABASE) {
+            self.prepare(&job.servelet);
             self.adopt_legacy(job);
         }
         let index = match self.instance(&job.servelet, &database) {
@@ -380,7 +382,6 @@ impl Worker {
             self.instances.push(instance);
             return Ok(self.instances.len() - 1);
         }
-        self.prepare(servelet);
         if self.instances.len() >= INSTANCES_MAX {
             self.instances.remove(0);
         }
@@ -460,7 +461,6 @@ impl Worker {
         if !old.is_file() || self.unmerged.contains(&old) {
             return;
         }
-        self.prepare(&job.servelet);
         self.merge(&job.servelet, &old, Some(&job.applet_id));
     }
 
