@@ -238,7 +238,10 @@ final class UserActions {
         String body = text == null ? url : url == null ? text : text + "\n" + url;
         Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, body == null ? title : body);
         if (title != null) send.putExtra(Intent.EXTRA_TITLE, title).putExtra(Intent.EXTRA_SUBJECT, title);
-        if (!shell.handOff(Intent.createChooser(send, null))) { answer(done(token, "NOT_FOUND", "No app can share this", null)); return; }
+        // Genesis takes shared text itself; it is no target for its own applets' shares.
+        Intent chooser = Intent.createChooser(send, null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new android.content.ComponentName[] { new android.content.ComponentName(activity, MainActivity.class) });
+        if (!shell.handOff(chooser)) { answer(done(token, "NOT_FOUND", "No app can share this", null)); return; }
         answer(done(token, null, null, object("shown", true)));
     }
 
