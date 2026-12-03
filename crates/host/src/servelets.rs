@@ -19,9 +19,9 @@
 //! `<servelets>/<applet>/<service>/`; an applet's first request merges it into the shared one. A
 //! merge first opens both databases with the running module, so its migrations give them the same
 //! schema, then copies in one transaction every row the shared database lacks, table by table,
-//! and gives the rows of an `owner` column left empty to the applet the old file belonged to. Only
-//! after the commit is the old file renamed to `data.sqlite3.merged`; a failed merge leaves it in
-//! place and is logged once.
+//! drops copied rows whose parent row was not copied, and gives the rows of an `owner` column left
+//! empty to the applet the old file belonged to. Only after the commit is the old file renamed to
+//! `data.sqlite3.merged`; a failed merge leaves it in place and is logged once with its reason.
 use crate::sink::{EventSink, Logger, deliver};
 use genesis_contracts::{ErrorCode, ShellEvent};
 use genesis_servelet_runtime::{Compiled, Failure, Level, Limits, Log, Request, Servelet};
@@ -502,13 +502,15 @@ type Column = (String, String, i64);
 
 /// Copies the rows of `old` that `shared` lacks into it, in one transaction, and returns how
 /// many. Both must be at the same schema version with the same tables and columns. A row whose
-/// key `shared` already has stays as `shared` has it. A table keyed by an integer id is refused,
-/// because the same id may name different rows in the two files. With `owner`, an `owner` column
-/// left NULL in the copied rows' keys is set to it.
+/// key `shared` already has stays as `shared` has it, and a copied row whose parent row was not
+/// copied (its key was taken) is dropped again, so a merge that failed before still goes through.
+/// A table keyed by an integer id is refused, because the same id may name different rows in the
+/// two files. With `owner`, an `owner` column left NULL in the copied rows' keys is set to it.
 fn merge_database(shared: &Path, old: &Path, owner: Option<&str>) -> Result<usize, String> {
     let mut db = Connection::open(shared).map_err(|e| e.to_string())?;
     db.busy_timeout(std::time::Duration::from_secs(1)).map_err(|e| e.to_string())?;
-    db.execute_batch("PRAGMA foreign_keys = ON").map_err(|e| e.to_string())?;
+    // Off while the rows move, in any table order; `drop_orphans` checks the keys before the commit.
+    db.execute_batch("PRAGMA foreign_keys = OFF").map_err(|e| e.to_string())?;
     db.execute("ATTACH DATABASE ?1 AS old", [old.to_string_lossy()]).map_err(|e| e.to_string())?;
     let version = |schema: &str| db.query_row(&format!("PRAGMA {schema}.user_version"), [], |row| row.get::<_, i64>(0));
     let (new_version, old_version) = (version("main").map_err(|e| e.to_string())?, version("old").map_err(|e| e.to_string())?);
@@ -516,7 +518,8 @@ fn merge_database(shared: &Path, old: &Path, owner: Option<&str>) -> Result<usiz
         return Err(format!("its schema version is {old_version}, the shared one's {new_version}"));
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
-    let rows = copy_tables(&tx, owner).map_err(|e| e.to_string())?;
+    let rows = copy_tables(&tx, owner)?;
+    let rows = rows.saturating_sub(drop_orphans(&tx)?);
     tx.commit().map_err(|e| e.to_string())?;
     db.execute_batch("DETACH DATABASE old").map_err(|e| e.to_string())?;
     Ok(rows)
@@ -558,6 +561,30 @@ fn copy_tables(db: &Connection, owner: Option<&str>) -> Result<usize, String> {
         }
     }
     Ok(rows)
+}
+
+/// Deletes the rows whose foreign key names no row, and the rows that named those, and returns
+/// how many.
+fn drop_orphans(db: &Connection) -> Result<usize, String> {
+    let mut dropped = 0;
+    loop {
+        let orphans = {
+            let mut statement = db.prepare("PRAGMA main.foreign_key_check").map_err(|e| e.to_string())?;
+            statement
+                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?)))
+                .and_then(Iterator::collect::<Result<BTreeSet<(String, Option<i64>)>, _>>)
+                .map_err(|e| e.to_string())?
+        };
+        if orphans.is_empty() {
+            return Ok(dropped);
+        }
+        for (table, rowid) in &orphans {
+            let rowid = rowid.ok_or_else(|| format!("table {table} has a row whose parent row is missing and no rowid to delete it by"))?;
+            db.execute(&format!("DELETE FROM main.\"{}\" WHERE rowid = ?1", table.replace('"', "\"\"")), [rowid])
+                .map_err(|e| format!("table {table}: {e}"))?;
+        }
+        dropped += orphans.len();
+    }
 }
 
 fn table_columns(db: &Connection, schema: &str, table: &str) -> Result<Vec<Column>, String> {
