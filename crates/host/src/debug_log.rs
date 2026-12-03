@@ -11,8 +11,8 @@
 //! which are never refused. The thread answers a copy and a delete with a shell event, so the UI
 //! thread never waits for a file.
 use crate::host::now_ms;
+use crate::sink::EventSink;
 use genesis_contracts::{DeviceInfo, LogEntry, ShellEvent, compat};
-use jni::{JavaVM, objects::{Global, JClass}};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -20,7 +20,7 @@ use std::{
     io::{BufWriter, Write},
     path::{Path, PathBuf},
     sync::{
-        LazyLock, Mutex, MutexGuard, OnceLock,
+        Arc, LazyLock, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, RecvTimeoutError, Sender},
     },
@@ -55,7 +55,7 @@ static DIRECTORIES: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
 /// The app, WebView and phone, as each new file's first line names them.
 static DEVICE: Mutex<Value> = Mutex::new(Value::Null);
 /// How the log thread reaches the UI thread with its answers.
-static DELIVERY: OnceLock<(JavaVM, Global<JClass<'static>>)> = OnceLock::new();
+static DELIVERY: OnceLock<Arc<dyn EventSink>> = OnceLock::new();
 
 enum Message {
     Line { applet_id: String, line: String },
@@ -86,13 +86,13 @@ pub fn delivers() -> bool {
 }
 
 /// Gives the log thread the way to the UI thread, once per process.
-pub fn set_delivery(vm: JavaVM, callback: Global<JClass<'static>>) {
-    let _ = DELIVERY.set((vm, callback));
+pub fn set_delivery(sink: Arc<dyn EventSink>) {
+    let _ = DELIVERY.set(sink);
 }
 
 fn deliver(event: &ShellEvent) {
-    if let Some((vm, callback)) = DELIVERY.get() {
-        crate::servelets::deliver(vm, callback, event);
+    if let Some(sink) = DELIVERY.get() {
+        crate::sink::deliver(&**sink, event);
     }
 }
 

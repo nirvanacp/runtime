@@ -18,8 +18,8 @@
 //! (`documentReadyMs`). Until then the file keeps the value before it, and a lookup is answered
 //! with that value. A value that read nothing is never served itself: it shows nothing.
 use crate::debug_log;
+use crate::sink::{EventSink, deliver};
 use genesis_contracts::{EmitKind, ShellEvent};
-use jni::{JavaVM, objects::{Global, JClass}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -27,7 +27,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
-        OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
@@ -113,7 +113,7 @@ pub fn initialized() -> bool {
 
 /// Starts the thread; `root` is `<files>/applets`, and `empty_hold_ms` is how long a value that
 /// read nothing waits before it replaces the one before it.
-pub fn start(root: PathBuf, empty_hold_ms: u64, vm: JavaVM, callback: Global<JClass<'static>>) -> Result<(), String> {
+pub fn start(root: PathBuf, empty_hold_ms: u64, sink: Arc<dyn EventSink>) -> Result<(), String> {
     if initialized() {
         return Ok(());
     }
@@ -154,7 +154,7 @@ pub fn start(root: PathBuf, empty_hold_ms: u64, vm: JavaVM, callback: Global<JCl
                 });
                 store.write_due();
                 if let Some(event) = event {
-                    crate::servelets::deliver(&vm, &callback, &event);
+                    deliver(&*sink, &event);
                 }
             }
         })

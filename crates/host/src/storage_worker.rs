@@ -1,28 +1,21 @@
 use crate::storage::{Database, StorageError, completion};
 use genesis_contracts::{ErrorCode, StorageJob};
-use jni::{
-    JavaVM, jni_sig, jni_str,
-    objects::{Global, JClass, JString, JValue},
-};
+use crate::sink::EventSink;
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
-        OnceLock,
+        Arc, OnceLock,
         mpsc::{SyncSender, sync_channel},
     },
 };
 
-// Process lifetime. The worker owns only a VM handle and the bridge class, never an Activity.
+// Process lifetime. The worker owns only the sink, never anything of the UI.
 static JOBS: OnceLock<SyncSender<StorageJob>> = OnceLock::new();
 pub fn initialized() -> bool {
     JOBS.get().is_some()
 }
-pub fn start(
-    path: PathBuf,
-    vm: JavaVM,
-    callback: Global<JClass<'static>>,
-) -> std::result::Result<(), String> {
+pub fn start(path: PathBuf, sink: Arc<dyn EventSink>) -> std::result::Result<(), String> {
     if initialized() {
         return Ok(());
     }
@@ -50,19 +43,10 @@ pub fn start(
                 });
                 let completion = completion(&job, result);
                 if let Ok(encoded) = serde_json::to_string(&completion) {
-                    let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-                        let value = JString::from_str(env, encoded)?;
-                        env.call_static_method(
-                            &*callback,
-                            jni_str!("onStorageResult"),
-                            jni_sig!("(Ljava/lang/String;)V"),
-                            &[JValue::Object(value.as_ref())],
-                        )?;
-                        Ok(())
-                    });
+                    sink.storage_result(encoded);
                 }
             }
-            // Receiver shutdown releases the connection and cached global class reference.
+            // Receiver shutdown releases the connection and the sink.
         })
         .map_err(|e| e.to_string())?;
     JOBS.set(sender)

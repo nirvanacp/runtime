@@ -4,17 +4,14 @@
 //! `<files>/servelets/<applet>/<service>/data.sqlite3`. It answers a job with the JSON of a
 //! `ServiceResponse` or `ServiceFailed` shell event, which the shell relays back to `dispatch`, so
 //! a local reply finishes the operation the same way a remote one does.
+use crate::sink::{EventSink, Logger, deliver};
 use genesis_contracts::{ErrorCode, ShellEvent};
 use genesis_servelet_runtime::{Failure, Level, Limits, Request, Servelet};
-use jni::{
-    JavaVM, jni_sig, jni_str,
-    objects::{Global, JClass, JString, JValue},
-};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
-        OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
         mpsc::{Sender, channel},
     },
@@ -65,7 +62,7 @@ pub fn initialized() -> bool {
     MESSAGES.get().is_some()
 }
 
-pub fn start(root: PathBuf, vm: JavaVM, callback: Global<JClass<'static>>) -> Result<(), String> {
+pub fn start(root: PathBuf, sink: Arc<dyn EventSink>, logger: Arc<dyn Logger>) -> Result<(), String> {
     if initialized() {
         return Ok(());
     }
@@ -73,7 +70,7 @@ pub fn start(root: PathBuf, vm: JavaVM, callback: Global<JClass<'static>>) -> Re
     std::thread::Builder::new()
         .name("genesis-servelet".into())
         .spawn(move || {
-            let mut worker = Worker { root, instances: Vec::new() };
+            let mut worker = Worker { root, logger, instances: Vec::new() };
             for message in receiver {
                 match message {
                     Message::Handle(job) => {
@@ -82,7 +79,7 @@ pub fn start(root: PathBuf, vm: JavaVM, callback: Global<JClass<'static>>) -> Re
                             worker.drop_applet(&job.applet_id);
                             failed(job.request_id, ErrorCode::ServiceFailure, format!("Servelet {} failed", job.service_id))
                         });
-                        deliver(&vm, &callback, &event);
+                        deliver(&*sink, &event);
                     }
                     Message::Drop(applet_id) => worker.drop_applet(&applet_id),
                     Message::Erase(applet_id) => {
@@ -126,6 +123,7 @@ pub fn erase_applet(applet_id: &str) {
 
 struct Worker {
     root: PathBuf,
+    logger: Arc<dyn Logger>,
     /// Most recently used last.
     instances: Vec<Instance>,
 }
@@ -136,7 +134,7 @@ impl Worker {
         let index = match self.instance(job) {
             Ok(index) => index,
             Err(failure) => {
-                log(Level::Error, &format!("{}/{}: {failure}", job.applet_id, job.service_id));
+                self.logger.servelet_line(Level::Error, &format!("{}/{}: {failure}", job.applet_id, job.service_id));
                 return failure_event(job, failure);
             }
         };
@@ -146,7 +144,7 @@ impl Worker {
             Ok(response) => response.status.to_string(),
             Err(failure) => failure.to_string(),
         };
-        log(
+        self.logger.servelet_line(
             Level::Debug,
             &format!(
                 "{}/{} {} {} {outcome} in {} ms (open {} ms)",
@@ -183,7 +181,7 @@ impl Worker {
         if self.instances.len() >= INSTANCES_MAX {
             self.instances.remove(0);
         }
-        let servelet = open(&self.root, job)?;
+        let servelet = open(&self.root, job, self.logger.clone())?;
         self.instances.push(Instance {
             applet_id: job.applet_id.clone(),
             service_id: job.service_id.clone(),
@@ -198,39 +196,15 @@ impl Worker {
     }
 }
 
-fn open(root: &Path, job: &ServeletJob) -> Result<Servelet, Failure> {
+fn open(root: &Path, job: &ServeletJob, logger: Arc<dyn Logger>) -> Result<Servelet, Failure> {
     let unavailable = |message: String| Failure::Unavailable(message);
     let wasm = std::fs::read(&job.servelet.wasm).map_err(|e| unavailable(format!("cannot read the module: {e}")))?;
     let directory = root.join(&job.applet_id).join(&job.service_id);
     std::fs::create_dir_all(&directory).map_err(|e| unavailable(format!("cannot create its data directory: {e}")))?;
     let name = format!("{}/{}", job.applet_id, job.service_id);
-    let lines = Box::new(move |level: Level, line: &str| log(level, &format!("{name}: {line}")));
+    let lines = Box::new(move |level: Level, line: &str| logger.servelet_line(level, &format!("{name}: {line}")));
     Servelet::open_with_log(&wasm, &directory.join("data.sqlite3"), Limits::default(), lines)
 }
-
-/// Writes a line to logcat under the tag `servelet` in debug builds on Android; release builds
-/// and other targets drop it.
-#[cfg(all(target_os = "android", debug_assertions))]
-fn log(level: Level, line: &str) {
-    use std::ffi::{CString, c_char, c_int};
-    #[link(name = "log")]
-    unsafe extern "C" {
-        fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
-    }
-    // android/log.h priorities: DEBUG 3, INFO 4, WARN 5, ERROR 6.
-    let priority = match level {
-        Level::Debug => 3,
-        Level::Info => 4,
-        Level::Warn => 5,
-        Level::Error => 6,
-    };
-    let Ok(text) = CString::new(line.replace('\0', " ")) else { return };
-    // SAFETY: both pointers are NUL-terminated strings that outlive the call.
-    unsafe { __android_log_write(priority, c"servelet".as_ptr(), text.as_ptr()) };
-}
-
-#[cfg(not(all(target_os = "android", debug_assertions)))]
-fn log(_level: Level, _line: &str) {}
 
 fn failure_event(job: &ServeletJob, failure: Failure) -> ShellEvent {
     let service = &job.service_id;
@@ -245,18 +219,4 @@ fn failure_event(job: &ServeletJob, failure: Failure) -> ShellEvent {
 
 fn failed(request_id: u64, code: ErrorCode, message: String) -> ShellEvent {
     ShellEvent::ServiceFailed { request_id, code, message }
-}
-
-pub(crate) fn deliver(vm: &JavaVM, callback: &Global<JClass<'static>>, event: &ShellEvent) {
-    let Ok(encoded) = serde_json::to_string(event) else { return };
-    let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-        let value = JString::from_str(env, encoded)?;
-        env.call_static_method(
-            &**callback,
-            jni_str!("onServeletResult"),
-            jni_sig!("(Ljava/lang/String;)V"),
-            &[JValue::Object(value.as_ref())],
-        )?;
-        Ok(())
-    });
 }
