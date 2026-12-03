@@ -4,7 +4,7 @@ Genesis is an Android app that runs apps you build on top of the websites you al
 
 You describe the app you want to a coding agent: "a Hacker News app with a saved library and categories", "Gmail, but every email can become a reminder". The agent writes an **applet**, a phone UI that reads the real website underneath, signed in as you, and acts on it. Screens you designed look and behave like a native app. Pages you didn't redesign show the website itself, in the same session and history, so nothing the website can do is lost.
 
-Genesis is an alpha. It runs six example applets today, and expect breaking changes until the first stable release. See [download](#download) and [status](#status).
+Genesis is an alpha. It runs five example applets today, and expect breaking changes until the first stable release. See [download](#download) and [status](#status).
 
 ## Why
 
@@ -53,20 +53,19 @@ Website HTML never reaches the applet UI. The UI only sees the records a reader 
 
 ## The projects
 
-Genesis is split into four repositories that check out into one workspace.
+Genesis is split into sibling repositories that sit side by side in one workspace folder. The folder itself is not a repository.
 
 | Project | Location in the workspace | What it is |
 | --- | --- | --- |
-| Genesis | this repository | The Android app: the Java shell, the Rust host, the servelet runtime and the APK build |
+| Runtime | `runtime/`, this repository | Everything that runs applets on a device. Today that is the Genesis Android app: the Java shell, the Rust host, the servelet runtime and the APK build |
 | [Let](https://github.com/nirvanacp/let) | `let/` | The framework applets and servelets are built with: `@nirvanacp/sdk`, `@nirvanacp/core`, the `let-applet` and `let-servelet` tools, the Go servelet library, and the instructions coding agents follow |
-| [Applets](https://github.com/nirvanacp/applets) | `applets/` | Example applets, one directory each |
-| [Servelets](https://github.com/nirvanacp/servelets) | `servelets/` | Example servelets used by those applets |
+| Applets | `applets/` | A plain folder of applet repositories, at any depth, such as the [examples](#example-applets). An applet's servelet lives in its own repository, under `servelets/<id>/` |
 
-If you want to build an app, you only need the Let packages from npm and the Genesis developer build. You don't need this repository, and you don't need to read any Java or Rust.
+If you want to build an app, you only need the Let packages and the Genesis developer build. You don't need this repository, and you don't need to read any Java or Rust.
 
 ## Download
 
-Each release on the [releases page](https://github.com/nirvanacp/genesis/releases) holds:
+Each release on the [releases page](https://github.com/nirvanacp/runtime/releases) holds:
 
 | File | What it is |
 | --- | --- |
@@ -80,7 +79,7 @@ Check the files you downloaded, then install over `adb` or by opening the APK on
 
 ```sh
 shasum -a 256 --check --ignore-missing SHA256SUMS
-gh attestation verify genesis-<version>.apk --repo nirvanacp/genesis
+gh attestation verify genesis-<version>.apk --repo nirvanacp/runtime
 adb -s <serial> install genesis-<version>.apk
 ```
 
@@ -90,12 +89,13 @@ A version with a `-`, such as `0.3.0-beta.1`, is published as a prerelease. Gene
 
 | Applet | Website | What it adds |
 | --- | --- | --- |
-| [Hacker News](https://github.com/nirvanacp/applets/tree/develop/hn-bookmarks) | news.ycombinator.com | Home, Search, Post, Saved and Me tabs, with a Saved library and categories stored in a servelet |
-| [X](https://github.com/nirvanacp/applets/tree/develop/x-bookmarks) | x.com | Home, Explore, Notifications, Saved and Profile, a photo composer, and a private Categories library in a servelet |
-| [Gmail Only](https://github.com/nirvanacp/applets/tree/develop/gmail-only) | mail.google.com | Turns emails into reminders and to-dos, with snoozes and "remind me if no reply", across several Google accounts |
-| [Instagram](https://github.com/nirvanacp/applets/tree/develop/instagram) | instagram.com | Feed, stories tray, posts, comments, profiles, Explore, search, notifications and messages |
-| [Spotify](https://github.com/nirvanacp/applets/tree/develop/spotify) | open.spotify.com | A native player frame over the web player: tabs, mini-player, Now Playing, albums, playlists, artists and search. In progress |
-| [Discord](https://github.com/nirvanacp/applets/tree/develop/discord) | discord.com | Direct messages, servers, channels and chat in a phone UI over the signed-in Discord session |
+| [Hacker News](https://github.com/nirvana-applets/hacker-news) | news.ycombinator.com | Home, Search, Post, Saved and Me tabs, with a Saved library and categories stored in a servelet |
+| [X](https://github.com/nirvana-applets/xlet) | x.com | Home, Explore, Notifications, Saved and Profile, a photo composer, and a private Categories library in a servelet |
+| [Instagram](https://github.com/nirvana-applets/instagram) | instagram.com | Feed, stories tray, posts, comments, profiles, Explore, search, notifications and messages |
+| [Spotify](https://github.com/nirvana-applets/spotify) | open.spotify.com | A native player frame over the web player: tabs, mini-player, Now Playing, albums, playlists, artists and search. In progress |
+| [Discord](https://github.com/nirvana-applets/discord) | discord.com | Direct messages, servers, channels and chat in a phone UI over the signed-in Discord session |
+
+Each one is its own repository with the applet at its root. The Hacker News and X applets keep their ids, `hn-bookmarks` and `x-bookmarks`, which are what Genesis and `genesis.packages.json` know them by.
 
 ## Build your own applet
 
@@ -127,24 +127,33 @@ Requirements:
 
 `android/tools/build.mjs` checks each version and prints the install command for a missing one.
 
-A debug build builds the bundled applets from their source, so it needs the whole workspace:
+A debug build builds the bundled applets from their source, so it needs the whole workspace. Clone the repositories side by side in an empty folder:
 
 ```sh
-npm run workspace -- setup     # clone Let and the applets (and npm ci in them), create an empty servelets directory
-git clone https://github.com/nirvanacp/servelets.git servelets   # the example servelets, if setup left it empty
+git clone -b develop https://github.com/nirvanacp/let.git let
+git clone -b develop https://github.com/nirvanacp/runtime.git runtime
+mkdir applets
+git -C applets clone -b develop https://github.com/nirvana-applets/hacker-news.git   # and any other applet
+
+(cd let && npm ci && npm run typecheck)
+node let/scripts/link-framework.mjs applets/hacker-news   # each applet builds against the Let checkout
+
+cd runtime
 npm ci
-npm run typecheck
+npm run workspace -- check     # Let and the applets are where genesis.workspace.json says
+npm run check:packages
 npm run build                  # native library, packages and bundled applets
 
 # Build the APK and install it on one device.
 ANDROID_SERIAL=emulator-5554 android/gradlew -p android :app:installDebug
 ```
 
-A release-type build takes every bundled applet from its pinned published release, so it needs this repository and Let, but no applet or servelet source:
+A selected applet missing from the applets folder is taken from its pinned release instead. A release-type build takes every bundled applet from its pinned published release, so it needs this repository and Let at the tag the runtime's `package.json` version names, but no applet source:
 
 ```sh
-git clone https://github.com/nirvanacp/let.git let
-git -C let checkout v<version>   # the @nirvanacp/core version in package-lock.json, as the release workflow does
+git clone -b v<version> https://github.com/nirvanacp/let.git let   # the version in runtime/package.json
+(cd let && npm ci)
+cd runtime
 npm ci
 android/gradlew -p android :app:assembleRelease     # app-release.apk; :app:bundleRelease writes the .aab
 android/gradlew -p android :app:assembleDeveloper   # app-developer.apk, Genesis Dev
@@ -171,7 +180,7 @@ Without all four, `release` is unsigned and `developer` is signed with the debug
 
 ### Releases
 
-A tag `v<versionName>` runs [app-release.yml](.github/workflows/app-release.yml). It checks out Let at the tag of the framework version in `package-lock.json`, runs the checks, builds `assembleRelease`, `bundleRelease` and `assembleDeveloper`, signs them with the key in the repository's secrets, and publishes the files listed under [download](#download) as a GitHub release with build provenance attestations. Running the workflow by hand from a branch is a dry run: it signs with a throwaway key and keeps the files as a workflow artifact.
+A tag `v<versionName>` runs [app-release.yml](.github/workflows/app-release.yml). It checks this repository out to `runtime/` and Let, at the tag that this repository's `package.json` version names, to `let/` beside it, runs the checks, builds `assembleRelease`, `bundleRelease` and `assembleDeveloper`, signs them with the key in the repository's secrets, and publishes the files listed under [download](#download) as a GitHub release with build provenance attestations. Running the workflow by hand from a branch is a dry run: it signs with a throwaway key and keeps the files as a workflow artifact.
 
 ### Applets in the app
 
@@ -188,30 +197,34 @@ A release or developer build bundles only pinned releases, and fails when a sele
 
 ## Workspace
 
-`genesis.workspace.json` says where Let, the applets and the servelets live and which repositories they come from. `directory` can be relative to this repository or absolute. `npm run workspace -- <command>` keeps the checkout in line with it:
+`genesis.workspace.json` says where the Let checkout and the applets folder are. Each `directory` is relative to this repository or absolute; the defaults are the siblings `../let` and `../applets`. `npm run workspace -- <command>` reads it:
 
 | Command | What it does |
 | --- | --- |
-| `path` | Prints the applets directory |
-| `setup` | Clones Let and the applets into their directories when they are missing and runs `npm ci` in a newly cloned applets directory that has a lockfile, creates the servelets directory (cloning it when the config names a repository), then runs `sync` |
-| `sync` | Links `applets/` to the configured directory when it lives elsewhere |
-| `link-framework` | Installs a packed copy of this checkout's `let/packages/*` into the applets' `node_modules` without saving, so the applets build against the local framework. A debug build runs it by itself when the framework files changed since the last run |
-| `unlink-framework` | Runs `npm ci` in the applets directory, back to the npm registry versions. Needs the applets' lockfile |
-| `check` | Fails with the repairing command when the checkout differs from the config. `npm run check:packages` runs it too |
+| `path [let\|applets]` | Prints the Let checkout or the applets folder (default) |
+| `applets` | Lists every applet in the applets folder: its id and directory. The finder looks up to six folders deep, stops at a folder with `applet.json`, and skips hidden folders, `node_modules`, build output, kit copies and `servelets` |
+| `repositories` | Prints this repository, Let and every git repository in the applets folder |
+| `check` | Fails with what to fix when Let or the applets folder is missing, or two applets share an id |
+| `typecheck` | Builds and typechecks the Let packages in the Let checkout (also `npm run typecheck`) |
 
-The root `package.json` is an npm workspace over `let/packages/*`. The applets directory is its own npm workspace with its own lockfile, so run `npm ci` in both. A debug build of Genesis builds applets from source against this checkout's `let/packages/*`: it fingerprints their files and runs `link-framework` when the copy in the applets' `node_modules` came from other files or from npm. `let-applet publish` refuses tools and an SDK that differ from the applets' committed lockfile, so run `unlink-framework` (`npm ci`) before publishing; a local framework never reaches a release.
+Let is its own npm workspace with its own lockfile; this repository has no npm dependencies of its own and imports Let's tools from the Let checkout. Each applet repository installs the framework from the Let checkout with `node let/scripts/link-framework.mjs <applet repository>`, which packs `let/packages/*` and installs them into the applet's `node_modules` without saving. A debug build of Genesis runs it by itself for each bundled applet when the framework files changed since the last run. `let-applet publish` refuses tools and an SDK that differ from the applet's committed lockfile, so a local framework never reaches a release.
 
 ## Repository map
 
 | Path | What it is |
 | --- | --- |
 | `android/app/` | The Java shell: the manager window, one window per applet, context WebViews and GeckoView pages, the website bar, the Genesis menu, the service HTTPS client |
-| `android/native/` | `genesis-host`, the Rust host built into `libgenesis_host.so`: applets, contexts, documents, messages, storage, services, compatibility, installs |
+| `android/native/` | `genesis-host-android`, the JNI binding built into `libgenesis_host.so`: it passes the shell's messages to the host and delivers the host's events and log lines back |
+| `android/tools/` | The APK asset and native build (`build.mjs`), the service helpers and the benchmark |
+| `crates/host/` | `genesis-host`, the portable Rust host with no Android code: applets, contexts, documents, messages, storage, services, compatibility, installs. A platform binding implements its `EventSink` and `Logger` traits |
 | `crates/contracts/` | `genesis-contracts`: shell events and commands, document messages, manifest and bundle types, limits, error codes |
 | `crates/servelet-runtime/` | `genesis-servelet-runtime`: runs a servelet's WebAssembly module over its SQLite database, with fuel, time and memory limits. `servelet-run` runs one on the computer |
-| `tools/` | The APK asset and native build, the workspace and package checks, git hooks |
-| `genesis.workspace.json` | Where Let, the applets and the servelets are checked out |
+| `tools/` | The workspace finder, the package checks and the git hooks |
+| `workspace/AGENTS.md` | The instructions for the workspace folder; copy it there |
+| `genesis.workspace.json` | Where Let and the applets folder are |
 | `genesis.packages.json` | The applets bundled into the APK |
+
+Other device runtimes are meant to sit beside `android/`, sharing `crates/`.
 
 ## Status
 
@@ -243,7 +256,7 @@ Work in this workspace falls into three layers, each with its own instructions:
 | Applets | An applet's page module, screens, rules and data | `let/factory/applets/AGENTS.md` |
 | Servelets | An applet's Go backend | `let/factory/servelets/AGENTS.md` |
 
-The instructions are written for coding agents and read just as well for people. They cover nested repositories, worktrees, branch names (`feat/…`, `fix/…`, `docs/…`), the commit format `feat/(<area>): message`, and the checks to run before committing. Pull requests go to `develop`. Run `sh tools/git-hooks/install.sh` once after cloning to install the branch name and worktree hooks.
+The instructions are written for coding agents and read just as well for people. [AGENTS.md](AGENTS.md) holds the rules for every repository of the workspace; copy [workspace/AGENTS.md](workspace/AGENTS.md) into the workspace folder so an agent started there finds it. They cover the workspace repositories, worktrees, branch names (`feat/…`, `fix/…`, `docs/…`), the commit format `feat/(<area>): message`, and the checks to run before committing. Pull requests go to `develop`. Run `sh tools/git-hooks/install.sh` once after cloning, and again after cloning another applet repository, to install the branch name hooks in every repository of the workspace.
 
 ## Licence
 
