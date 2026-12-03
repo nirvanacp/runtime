@@ -959,6 +959,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         downloads.drop(page);
         if (page == revealedPage) dropRevealed();
         else if (popup != null && popup.opener == page) closePopup();
+        if (page.isForeground()) actions.clear();
         page.destroy();
         try { owner.send(Bridge.event("rendererGone").put("view", page.ref)); }
         catch (JSONException ignored) { /* Unreachable for these values. */ }
