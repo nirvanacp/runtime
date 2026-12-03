@@ -47,7 +47,7 @@ An applet can:
 - **The applet UI** is a web app in its own WebView, built with any web framework. React bindings are included. For each page it decides whether to show its own screen or the website; the router helper makes that choice from a route table unless the applet sets its own rules.
 - **The host** is a Rust core that every message passes through. It counts each page load as a separate document, so an answer from a page the user has already left is dropped instead of shown. It owns the applet's storage, the deadlines and the limits.
 - **The shell** is the Android app in Java. It creates the windows and WebViews, the Genesis menu and the website bar, and handles Back, downloads, file uploads, permission prompts, sharing and notifications.
-- **Servelets** are an applet's optional backend: a small Go service with a SQLite database, compiled to WebAssembly and run by Genesis on the phone. There is no server to host and no account to create. Genesis keeps one instance and one database per servelet id, shared by every applet that bundles that servelet, and tells the servelet which applet sent each request.
+- **Servelets** are an applet's optional backend: a small Go service with a SQLite database, compiled to WebAssembly and run by Genesis on the phone. There is no server to host and no account to create. Genesis keeps one database per servelet id, shared by the applets that bundle the same build of it, and tells the servelet which applet sent each request.
 
 Website HTML never reaches the applet UI. The UI only sees the records a reader chose to extract. The website's own scripts never get Genesis's message channel, and page code can't reach the applet's storage or services.
 
@@ -165,11 +165,11 @@ A servelet is a Go backend compiled to WebAssembly and bundled in the applet. Th
 
 | Rule | Detail |
 | --- | --- |
-| One per id | Genesis keeps one database per servelet id. Every installed applet that bundles a servelet with that id uses the same database and, when the builds are the same, the same running instance |
-| Updates | A newer build of the servelet opens the same database and migrates it |
+| One per id | Genesis keeps one database per servelet id. The first applet that uses it becomes a member, and another applet joins only when it bundles the module (the same SHA-256) a member runs now. An applet that may not join gets a database of its own. Applets with the same build share one running instance |
+| Updates | A member keeps the database when its build changes: a newer build opens it and migrates it |
 | The caller | Each request carries the id of the applet that sent it. The servelet reads it with `servelet.Caller(r)`; an applet cannot set it |
 | Owners | A servelet shared by several applets keeps each applet's data apart by the caller. A common pattern gives each namespace an owner: the applet that created it. Another applet's namespace answers 404, a request that would take it answers 409, and a namespace without an owner goes to the first applet that writes to it |
-| Clearing data | Clearing an applet's data deletes the database of a servelet only that applet bundles. For a shared one, Genesis instead sends the servelet an `ERASE` request for that applet, and the servelet deletes what that applet owns |
+| Clearing data | Clearing an applet's data deletes the database of a servelet only that applet bundles. For a shared one, Genesis instead sends the servelet an `ERASE` request for that applet, the servelet deletes what that applet owns, and the applet stops being a member; the database goes with its last member |
 | Removing an applet | Same as clearing for a shared servelet. When no installed applet bundles the servelet any more, its database is deleted |
 | Lifetime | A servelet starts with its first request and stops when no open applet uses it. Timers do not run between requests |
 | One thread | Every servelet runs on one worker thread, one request at a time |
