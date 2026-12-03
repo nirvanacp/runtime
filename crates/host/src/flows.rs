@@ -859,7 +859,7 @@ impl Host {
                 continue;
             }
             seen.push(old.id.clone());
-            if after.iter().any(|s| s.id == old.id) || self.applets.shared_copy(applet_id, &old).is_some() {
+            if after.iter().any(|s| s.id == old.id) || !self.applets.shared_copies(applet_id, &old).is_empty() {
                 continue;
             }
             servelets::retire(old);
@@ -868,17 +868,15 @@ impl Host {
 
     /// Deletes the applet's data in its servelets and its kept watch values. A servelet id only
     /// this applet bundles loses its database; a shared one deletes the applet's own data, and
-    /// runs from another applet's copy of the module, since this applet's files may go next.
+    /// runs from another member's copy of the module, since this applet's files may go next.
     fn erase_servelets(&mut self, applet_id: &str) {
         let mut erased: Vec<ErasedServelet> = Vec::new();
         for servelet in self.applets.servelets_of(applet_id) {
             if erased.iter().any(|e| e.servelet.id == servelet.id) {
                 continue;
             }
-            erased.push(match self.applets.shared_copy(applet_id, &servelet) {
-                Some(copy) => ErasedServelet { servelet: copy, shared: true },
-                None => ErasedServelet { servelet, shared: false },
-            });
+            let copies = self.applets.shared_copies(applet_id, &servelet);
+            erased.push(ErasedServelet { servelet, copies });
         }
         servelets::erase_applet(applet_id, erased);
         crate::store::erase(Some(applet_id));

@@ -205,15 +205,18 @@ impl Applets {
             .collect()
     }
 
-    /// Another installed applet's servelet of the same id, which shares its database, when one
-    /// bundles it; a copy of the same module comes first.
-    pub fn shared_copy(&self, applet_id: &str, servelet: &LocalServelet) -> Option<LocalServelet> {
-        self.installed
+    /// The other installed applets' servelets of the same id, which share its database, each with
+    /// its applet's id; copies of the same module come first.
+    pub fn shared_copies(&self, applet_id: &str, servelet: &LocalServelet) -> Vec<(String, LocalServelet)> {
+        let mut copies: Vec<(String, LocalServelet)> = self
+            .installed
             .keys()
             .filter(|other| other.as_str() != applet_id)
-            .flat_map(|other| self.servelets_of(other))
-            .filter(|s| s.id == servelet.id)
-            .max_by_key(|s| s.same(servelet))
+            .flat_map(|other| self.servelets_of(other).into_iter().map(move |s| (other.clone(), s)))
+            .filter(|(_, s)| s.id == servelet.id)
+            .collect();
+        copies.sort_by_key(|(_, s)| !s.same(servelet));
+        copies
     }
 
     /// The absolute path of the current revision's icon, when its manifest names one that exists.

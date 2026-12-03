@@ -107,8 +107,9 @@ pub struct ServeletJob {
 /// One applet's servelet that `erase_applet` clears.
 pub struct ErasedServelet {
     pub servelet: LocalServelet,
-    /// Another installed applet bundles a servelet of the same id, so only this applet's data goes.
-    pub shared: bool,
+    /// The other installed applets that bundle a servelet of the same id, with their copies, a
+    /// copy of the same module first. When there are any, only this applet's data goes.
+    pub copies: Vec<(String, LocalServelet)>,
 }
 
 enum Message {
@@ -516,49 +517,59 @@ impl Worker {
     fn erase(&mut self, applet_id: &str, servelets: &[ErasedServelet]) {
         self.drop_applet(applet_id);
         for erased in servelets {
-            let servelet = &erased.servelet;
-            let directory = servelet.directory(&self.root);
-            if !erased.shared {
-                self.instances.retain(|i| i.servelet_ref.id != servelet.id);
+            let directory = erased.servelet.directory(&self.root);
+            if erased.copies.is_empty() {
+                self.instances.retain(|i| i.servelet_ref.id != erased.servelet.id);
                 if let Err(e) = remove_dir(&directory) {
-                    self.log(Level::Error, &format!("{}: cannot delete its database: {e}", servelet.name()));
+                    self.log(Level::Error, &format!("{}: cannot delete its database: {e}", erased.servelet.name()));
                 }
                 continue;
             }
             // An applet that is not a member kept its data in its own database, deleted below.
-            let mut members = self.members(servelet);
+            let mut members = self.members(&erased.servelet);
             if members.as_ref().is_some_and(|m| !m.contains_key(applet_id)) {
                 continue;
             }
-            self.prepare(servelet);
-            if !directory.join(DATABASE).exists() {
-                continue;
-            }
-            let request = Request { method: ERASE.into(), path: "/".into(), body: None, caller: applet_id.into() };
-            let database = directory.join(DATABASE);
-            let result = self.instance(servelet, &database).and_then(|index| {
-                let result = self.instances[index].servelet.handle(&request);
-                if self.instances[index].users.is_empty() || result.is_err() {
-                    self.instances.remove(index);
+            // Only a member's copy runs on the shared database: an applet the members refuse
+            // never runs its module there, not even to erase.
+            let copy = erased.copies.iter().find(|(other, _)| members.as_ref().is_none_or(|m| m.contains_key(other)));
+            match copy {
+                Some((_, servelet)) => {
+                    self.prepare(servelet);
+                    if !directory.join(DATABASE).exists() {
+                        continue;
+                    }
+                    let request = Request { method: ERASE.into(), path: "/".into(), body: None, caller: applet_id.into() };
+                    let database = directory.join(DATABASE);
+                    let result = self.instance(servelet, &database).and_then(|index| {
+                        let result = self.instances[index].servelet.handle(&request);
+                        if self.instances[index].users.is_empty() || result.is_err() {
+                            self.instances.remove(index);
+                        }
+                        result
+                    });
+                    match result {
+                        Ok(response) if (200..300).contains(&response.status) => {
+                            self.log(Level::Info, &format!("{}: erased the data of {applet_id}", servelet.name()));
+                        }
+                        Ok(response) => self.log(
+                            Level::Error,
+                            &format!("{}: kept the data of {applet_id}; the servelet answered {} to {ERASE}", servelet.name(), response.status),
+                        ),
+                        Err(failure) => self.log(Level::Error, &format!("{}: kept the data of {applet_id}: {failure}", servelet.name())),
+                    }
                 }
-                result
-            });
-            match result {
-                Ok(response) if (200..300).contains(&response.status) => {
-                    self.log(Level::Info, &format!("{}: erased the data of {applet_id}", servelet.name()));
-                }
-                Ok(response) => self.log(
-                    Level::Error,
-                    &format!("{}: kept the data of {applet_id}; the servelet answered {} to {ERASE}", servelet.name(), response.status),
+                None => self.log(
+                    Level::Info,
+                    &format!("{}: kept the data of {applet_id}, because no other member bundles a module to run {ERASE}", erased.servelet.name()),
                 ),
-                Err(failure) => self.log(Level::Error, &format!("{}: kept the data of {applet_id}: {failure}", servelet.name())),
             }
             let Some(members) = members.as_mut() else { continue };
             members.remove(applet_id);
             if members.is_empty() {
-                self.retire(servelet);
+                self.retire(&erased.servelet);
             } else if let Err(e) = write_members(&directory, members) {
-                self.log(Level::Error, &format!("{}: cannot remove {applet_id} from its members: {e}", servelet.name()));
+                self.log(Level::Error, &format!("{}: cannot remove {applet_id} from its members: {e}", erased.servelet.name()));
             }
         }
         if let Err(e) = remove_dir(&self.root.join(applet_id)) {
