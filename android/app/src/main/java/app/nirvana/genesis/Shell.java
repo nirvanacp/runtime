@@ -1169,7 +1169,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         show(new MaterialAlertDialogBuilder(activity)
             .setTitle("Android blocks Genesis from using your " + permissionNames(permissions))
             .setMessage("Allow it for Genesis in Android's settings, under Permissions.")
-            .setPositiveButton("Open settings", (d, w) -> activity.startActivity(
+            .setPositiveButton("Open settings", (d, w) -> openSettings(
                 new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", activity.getPackageName(), null))))
             .setNegativeButton("Not now", null));
@@ -1659,10 +1659,16 @@ final class Shell implements Views.Listener, Ui.Actions {
         show(new MaterialAlertDialogBuilder(activity)
             .setTitle("Android blocks notifications from Genesis")
             .setMessage("Allow them for Genesis in Android's settings, so " + name + " can notify you.")
-            .setPositiveButton("Open settings", (d, w) -> activity.startActivity(
+            .setPositiveButton("Open settings", (d, w) -> openSettings(
                 new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.getPackageName())))
             .setNegativeButton("Not now", null));
+    }
+
+    /** Some phones, such as restricted profiles and some vendor builds, lack a settings screen. */
+    private void openSettings(Intent intent) {
+        try { activity.startActivity(intent); }
+        catch (RuntimeException error) { showError("This phone has no settings screen for that. Open Android's settings for Genesis yourself."); }
     }
 
     @Override public boolean separateSignInAvailable() { return WebViewSites.profilesSupported(); }
