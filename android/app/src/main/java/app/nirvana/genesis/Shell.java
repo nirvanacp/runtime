@@ -824,7 +824,12 @@ final class Shell implements Views.Listener, Ui.Actions {
         return downloads.startDownload(page, url, userAgent, mimeType, name);
     }
 
+    /**
+     * Starts another app. Its activity, such as a browser or an app's own sign-in tab, gets a task
+     * of its own instead of sitting on top of the applet's; the share chooser stays in the applet's.
+     */
     @Override public boolean handOff(Intent intent) {
+        if (!Intent.ACTION_CHOOSER.equals(intent.getAction())) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             activity.startActivity(intent);
             return true;
