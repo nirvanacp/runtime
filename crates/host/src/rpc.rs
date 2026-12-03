@@ -274,6 +274,7 @@ impl Host {
             Role::Foreground => {
                 if let Some(session) = self.session_mut(&view.applet_id) {
                     session.subscriptions.clear();
+                    session.held.clear();
                 }
                 self.forget_dirty(&view.applet_id, None);
                 self.release_holds(&view.applet_id);
@@ -802,7 +803,7 @@ impl Host {
             data: EmitEventData { context: id, data, generation, kind, seq, stream: &stream, url: &url, view: &page_view },
         };
         if let Ok(payload) = serde_json::to_string(&event) {
-            self.out.push(ShellCommand::PostMessage { view: foreground, payload });
+            self.post_emit(&foreground, id, &stream, kind, payload);
         }
         ok()
     }

@@ -228,8 +228,17 @@ impl Host {
 
     pub fn post(&mut self, view: &ViewRef, message: &HostMessage) {
         if let Ok(payload) = serde_json::to_string(message) {
-            self.out.push(ShellCommand::PostMessage { view: view.clone(), payload });
+            self.post_payload(view, payload);
         }
+    }
+
+    /// Sends an encoded message. Watch messages held for the foreground go first, so it gets
+    /// everything in the order it was sent.
+    pub fn post_payload(&mut self, view: &ViewRef, payload: String) {
+        if view.role == Role::Foreground {
+            self.flush_held(&view.applet_id);
+        }
+        self.out.push(ShellCommand::PostMessage { view: view.clone(), payload });
     }
 
     pub fn respond(&mut self, view: &ViewRef, document_id: &str, request_id: u64, outcome: Result<Value, ErrorBody>) {
@@ -335,6 +344,7 @@ impl Host {
         if let Some(session) = self.session_mut(applet_id) {
             let suspended = session.suspended_at_ms.take().is_some();
             if opening.is_none() {
+                self.flush_held(applet_id);
                 self.replay_reveal(applet_id);
                 if suspended {
                     self.broadcast(applet_id, "resumed", json!({}));

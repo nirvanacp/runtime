@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 
 /// The longest watch id the host keeps; the page agent checks its characters.
 const WATCH_ID_MAX: usize = 128;
+/// Status messages one watch holds for a suspended applet after its snapshot.
+const HELD_STATUSES_MAX: usize = 8;
 
 impl Host {
     /// Adds the subscription, or keeps an equal one, and opens it in the context's bound document.
@@ -210,6 +212,49 @@ impl Host {
         self.resync_watch(applet_id, context, stream, now);
     }
 
+    /// Sends a `page.emit` event to the foreground. While the applet is suspended, its page
+    /// cannot use them, so a subscribed watch's messages wait: a snapshot replaces the ones
+    /// before it, and a patch, or a status past `HELD_STATUSES_MAX`, is dropped for a resync
+    /// once they go out. The client's watch store applies the same rules to what it gets.
+    pub fn post_emit(&mut self, foreground: &ViewRef, context: &str, stream: &str, kind: EmitKind, payload: String) {
+        let key = (context.to_string(), stream.to_string());
+        let hold = self.session(&foreground.applet_id).is_some_and(|s| s.suspended_at_ms.is_some() && s.subscriptions.contains_key(&key));
+        if !hold {
+            return self.post_payload(foreground, payload);
+        }
+        let Some(session) = self.session_mut(&foreground.applet_id) else { return };
+        let held = session.held.entry(key).or_default();
+        match kind {
+            EmitKind::Snapshot => {
+                held.payloads = vec![payload];
+                held.resync = false;
+            }
+            EmitKind::Status if !held.resync && held.payloads.len() < HELD_STATUSES_MAX => held.payloads.push(payload),
+            EmitKind::Status | EmitKind::Patch => held.resync = true,
+        }
+    }
+
+    /// Delivers the watch messages held for the applet's foreground, then asks for a fresh
+    /// snapshot of each watch that dropped one.
+    pub fn flush_held(&mut self, applet_id: &str) {
+        let Some(session) = self.session_mut(applet_id).filter(|s| !s.held.is_empty()) else { return };
+        let held = std::mem::take(&mut session.held);
+        let Some(foreground) = self.foreground_view(applet_id) else { return };
+        let mut resyncs = Vec::new();
+        for ((context, stream), emits) in held {
+            for payload in emits.payloads {
+                self.out.push(ShellCommand::PostMessage { view: foreground.clone(), payload });
+            }
+            if emits.resync {
+                resyncs.push((context, stream));
+            }
+        }
+        let now = crate::host::mono_ms();
+        for (context, stream) in resyncs {
+            self.resync_watch(applet_id, &context, &stream, now);
+        }
+    }
+
     /// Asks the document the watch is open in for a fresh snapshot.
     fn resync_watch(&mut self, applet_id: &str, context: &str, id: &str, now: u64) {
         let Some(target) = self.context_view(applet_id, context) else { return };
@@ -227,6 +272,7 @@ impl Host {
         let Some(session) = self.contexts.sessions.get_mut(applet_id) else {
             return Err(ErrorBody::new(ErrorCode::Retired, "The applet is not active"));
         };
+        session.held.remove(&(context.clone(), id.clone()));
         let Some(subscription) = session.subscriptions.remove(&(context.clone(), id.clone())) else { return Ok(json!({})) };
         if debug_log::on(applet_id) {
             debug_log::host(applet_id, "watch.unsubscribe", json!({ "context": context, "watch": id }));
