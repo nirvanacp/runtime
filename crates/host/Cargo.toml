@@ -11,8 +11,8 @@ name = "genesis_host"
 crate-type = ["cdylib"]
 
 [dependencies]
-genesis-contracts = { path = "../../crates/contracts" }
-genesis-servelet-runtime = { path = "../../crates/servelet-runtime" }
+genesis-contracts = { path = "../contracts" }
+genesis-servelet-runtime = { path = "../servelet-runtime" }
 serde_json.workspace = true
 url.workspace = true
 jni = "=0.22.4"
