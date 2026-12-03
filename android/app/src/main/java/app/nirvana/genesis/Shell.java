@@ -940,6 +940,7 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     @Override public void contextNavigated(Views.Page page, Views.Committed committed) {
         if (pages.get(key(page.ref)) != page) return;
+        markOpened(activity, page.ref.optString("appletId"));
         if (page == revealedPage) bar.setUrl(committed.url);
         try {
             owner.send(Bridge.event("contextNavigated").put("view", page.ref).put("url", committed.url)
@@ -1284,9 +1285,9 @@ final class Shell implements Views.Listener, Ui.Actions {
     // -----------------------------------------------------------------------------------------
     // Ui.Actions
 
-    /** Opens an applet, or the offline notice when the phone has no connection. */
+    /** Opens an applet, or the offline notice when it can't work without a connection (see `opensNow`). */
     @Override public void openApplet(String id) {
-        if (!online()) { notices.offline(id); return; }
+        if (!opensNow(activity, id)) { notices.offline(id); return; }
         try { owner.send(Bridge.event("openApplet").put("appletId", id)); }
         catch (JSONException ignored) { /* Unreachable for string values. */ }
     }
@@ -1297,6 +1298,7 @@ final class Shell implements Views.Listener, Ui.Actions {
      * leaves the applet returns to that app.
      */
     void openUrl(String url, String appletId, boolean external) {
+        if (appletId != null && !opensNow(activity, appletId)) { notices.offline(appletId); return; }
         try {
             owner.send(Bridge.event("openUrl").put("url", url).put("appletId", appletId == null ? JSONObject.NULL : appletId).put("external", external));
         } catch (JSONException ignored) { /* Unreachable for these values. */ }
@@ -1768,7 +1770,8 @@ final class Shell implements Views.Listener, Ui.Actions {
     static void forgetApplet(android.content.Context context, String appletId) {
         forgetProfile(context, appletId);
         android.content.SharedPreferences.Editor edit = state(context).edit()
-            .remove(privacyKey(appletId)).remove(engineKey(appletId)).remove(geckoUsedKey(appletId));
+            .remove(privacyKey(appletId)).remove(engineKey(appletId)).remove(geckoUsedKey(appletId)).remove(openedKey(appletId));
+        OPENED.remove(appletId);
         DebugLog.forget(context, appletId);
         for (EngineFeatures.Feature feature : EngineFeatures.Feature.values()) edit.remove(engineAskKey(appletId, feature));
         edit.apply();
@@ -1815,9 +1818,29 @@ final class Shell implements Views.Listener, Ui.Actions {
         catch (JSONException ignored) { /* Unreachable for string values. */ }
     }
 
+    /**
+     * Whether an applet may open now: always with a connection, and without one when it opened
+     * before, so its websites' data and its own data are on the phone and it can show them. An
+     * applet that never opened has nothing to show offline. Every way in follows this rule: Home,
+     * links, and shortcuts and drawer entries through `AppletEntryActivity`.
+     */
+    static boolean opensNow(android.content.Context context, String appletId) {
+        return online(context) || state(context).getBoolean(openedKey(appletId), false);
+    }
+
+    private static final Set<String> OPENED = new java.util.HashSet<>();
+
+    /** A website of the applet loaded, so it has data to open with offline. */
+    private static void markOpened(android.content.Context context, String appletId) {
+        if (appletId.isEmpty() || !OPENED.add(appletId)) return;
+        state(context).edit().putBoolean(openedKey(appletId), true).apply();
+    }
+
+    private static String openedKey(String appletId) { return "opened:" + appletId; }
+
     @SuppressWarnings("deprecation")
-    private boolean online() {
-        ConnectivityManager manager = activity.getSystemService(ConnectivityManager.class);
+    private static boolean online(android.content.Context context) {
+        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
         if (manager == null) return true;
         NetworkCapabilities capabilities = manager.getNetworkCapabilities(manager.getActiveNetwork());
         return capabilities != null && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);

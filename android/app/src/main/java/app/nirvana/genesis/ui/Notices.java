@@ -147,7 +147,7 @@ public final class Notices {
         ui.pages.push(OFFLINE, () -> {
             Tokens t = ui.tokens;
             LinearLayout content = ui.notice(t.circleIcon(R.drawable.ic_wifi_off, t.surfaceContainerHigh, t.onSurfaceVariant, 68), null,
-                "You're offline", name + " runs on live websites, so it needs a connection. Connect to Wi-Fi or mobile data and try again.");
+                "You're offline", name + " runs on live websites and hasn't opened on this phone yet, so it needs a connection. Connect to Wi-Fi or mobile data and try again.");
             MaterialButton retry = t.button("Retry");
             retry.setOnClickListener(v -> {
                 ui.pages.remove(OFFLINE);
