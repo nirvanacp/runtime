@@ -421,8 +421,10 @@ pub const FILES_MAX: usize = 16;
 pub const FILE_BYTES_MAX: u64 = 64 * 1024 * 1024;
 /// The most bytes one `page.files` sends.
 pub const FILES_BYTES_MAX: u64 = 128 * 1024 * 1024;
-/// The longest `data:` URL `downloads.save` takes.
-pub const SAVE_DATA_URL_MAX: usize = 2 * 1024 * 1024;
+/// The largest document message the host takes by default, in bytes (`Limits::message_max_bytes`).
+pub const MESSAGE_MAX_BYTES: usize = 262_144;
+/// The longest `data:` URL `downloads.save` takes: one message, less 16 KiB for the rest of it.
+pub const SAVE_DATA_URL_MAX: usize = MESSAGE_MAX_BYTES - 16 * 1024;
 /// The longest file name `downloads.save` takes.
 pub const FILENAME_MAX: usize = 128;
 /// The longest `share.open` title and text.
@@ -1165,7 +1167,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             rpc_deadline_ms: 15_000,
-            message_max_bytes: 262_144,
+            message_max_bytes: MESSAGE_MAX_BYTES,
             page_max_bytes: 196_608,
             patch_max_bytes: 65_536,
             patch_records_max: 200,
