@@ -939,7 +939,9 @@ impl Host {
     /// picked beside it. A record whose source is the installed GitHub source keeps that source.
     pub fn review_file(&mut self, path: &str, release: Option<&str>) {
         let file = PathBuf::from(path);
-        let inside = self.files_path(FETCH_DIRECTORY).is_some_and(|d| file.starts_with(d));
+        // `starts_with` compares components without resolving `..`, so the path must be plain.
+        let plain = file.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
+        let inside = plain && self.files_path(FETCH_DIRECTORY).is_some_and(|d| file.starts_with(d));
         if !inside {
             return self.out.push(ShellCommand::ShowError { applet_id: None, message: "Genesis reads files only from its own folder".into() });
         }
