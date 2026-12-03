@@ -11,7 +11,7 @@ import java.util.Map;
  *
  * perf.trace: 1 logs each host dispatch with its duration under the tag GenesisPerf, marks the
  *             shell's message handling as trace sections, and logs `firstEmit <appletId>` when
- *             an applet's screens get their first watch value (`tools/bench.mjs` cold reads it).
+ *             an applet's screens get their first watch value (`android/tools/bench.mjs` cold reads it).
  * activity:   off keeps every covered website awake, as before the host chose activity levels.
  * ui_profile: off keeps the applet's screens in the websites' WebView profile and renderer.
  * light:      off lets covered websites load images, as before light pages.

@@ -125,7 +125,7 @@ Requirements:
 - The Android SDK with NDK 28.2.13676358, and `ANDROID_HOME` set
 - Go 1.24 or later, to build the servelets of bundled applets
 
-`tools/build.mjs` checks each version and prints the install command for a missing one.
+`android/tools/build.mjs` checks each version and prints the install command for a missing one.
 
 A debug build builds the bundled applets from their source, so it needs the whole workspace:
 

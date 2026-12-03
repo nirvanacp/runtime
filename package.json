@@ -12,6 +12,6 @@
     "typecheck": "node tools/workspace.mjs typecheck",
     "check:packages": "node tools/check-packages.mjs",
     "workspace": "node tools/workspace.mjs",
-    "build": "node tools/build.mjs --stage all --variant debug"
+    "build": "node android/tools/build.mjs --stage all --variant debug"
   }
 }

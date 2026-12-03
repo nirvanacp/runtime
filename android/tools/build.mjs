@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { checkLayout, ensureFramework, importLet, root } from "./workspace.mjs";
+import { checkLayout, ensureFramework, importLet, root } from "../../tools/workspace.mjs";
 
 // The Let checkout that genesis.workspace.json names; it brings the framework and its build tools.
 const { letDirectory } = checkLayout({ requireApplets: false });
@@ -146,7 +146,7 @@ async function resolveApplet({ id, drawer, release, base, manifest }) {
 // the first launch after an install or update. A published release also brings its record.
 async function assets() {
   // Let's applet tools import @nirvanacp/core, which check() has just built.
-  const { readPackages, requireSource } = await import("./check-packages.mjs");
+  const { readPackages, requireSource } = await import("../../tools/check-packages.mjs");
   const output = path.join(generated, "assets");
   await rm(output, { recursive: true, force: true });
   await mkdir(path.join(output, "bundles"), { recursive: true });

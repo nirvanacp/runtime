@@ -5,11 +5,15 @@ plugins {
 }
 
 val workspaceRoot = rootProject.layout.projectDirectory.dir("..").asFile
-// The applets directory named in genesis.workspace.json, relative to the workspace root or absolute.
-val appletsDirectory = run {
-    val config = groovy.json.JsonSlurper().parse(workspaceRoot.resolve("genesis.workspace.json")) as Map<*, *>
-    workspaceRoot.resolve((config["applets"] as Map<*, *>)["directory"] as String)
+// The Let checkout and the applets folder named in genesis.workspace.json, each relative to the
+// runtime root or absolute; by default the runtime's siblings ../let and ../applets.
+val workspaceConfig = workspaceRoot.resolve("genesis.workspace.json").let { file ->
+    if (file.exists()) groovy.json.JsonSlurper().parse(file) as Map<*, *> else emptyMap<Any, Any>()
 }
+fun workspaceDirectory(name: String, default: String): File =
+    workspaceRoot.resolve(((workspaceConfig[name] as Map<*, *>?)?.get("directory") as String?) ?: default)
+val letDirectory = workspaceDirectory("let", "../let")
+val appletsDirectory = workspaceDirectory("applets", "../applets")
 val localSettings = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
@@ -47,7 +51,7 @@ abstract class GenesisBuild : DefaultTask() {
             execOperations.exec {
                 isIgnoreExitValue = true
                 workingDir(workspace.get().asFile)
-                commandLine(nodeExecutable.get(), "tools/build.mjs", "--stage", "all", "--variant", variant.get(),
+                commandLine(nodeExecutable.get(), "android/tools/build.mjs", "--stage", "all", "--variant", variant.get(),
                     "--cargo", cargoExecutable.get(),
                     "--sdk", sdkPath.get(),
                     "--manifest", manifestFile.get().asFile.absolutePath)
@@ -127,17 +131,19 @@ androidComponents {
             workspace.set(workspaceRoot)
             inputs.files(fileTree(workspaceRoot) {
                 include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "package.json", "package-lock.json",
-                    "tsconfig.base.json", ".nvmrc", "tools/**", "crates/contracts/**", "let/packages/**", "let/package.json", "let/tsconfig.base.json", "genesis.workspace.json", "genesis.packages.json", "android/native/**")
+                    ".nvmrc", "tools/**", "android/tools/**", "crates/**", "genesis.workspace.json", "genesis.packages.json", "android/native/**")
                 exclude("**/node_modules/**", "**/target/**")
             })
+            inputs.files(fileTree(letDirectory) {
+                include("packages/**", "package.json", "package-lock.json", "tsconfig.base.json")
+                exclude("**/node_modules/**", "**/dist/**")
+            })
             // Release and developer builds bundle the published releases genesis.packages.json pins,
-            // so only debug builds read applet and servelet source. A missing directory is an empty tree.
+            // so only debug builds read applet source, servelets included. A missing directory is an
+            // empty tree.
             if (variant.buildType == "debug") {
                 inputs.files(fileTree(appletsDirectory) {
-                    exclude("**/node_modules/**", "**/target/**", ".git/**")
-                })
-                inputs.files(fileTree(File(workspaceRoot, "servelets")) {
-                    exclude("**/node_modules/**", "**/target/**", ".git/**", "**/dist/**")
+                    exclude("**/node_modules/**", "**/target/**", "**/.git/**", "**/dist/**")
                 })
             }
             assetsDirectory.set(layout.buildDirectory.dir("generated/genesis/${variant.name}/assets"))
