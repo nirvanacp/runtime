@@ -59,7 +59,8 @@ async function check() {
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
-// A published release asset on GitHub. Each segment of the tag is encoded, so `id/vX.Y.Z` keeps its slash.
+// A published release asset on GitHub. An applet's own repository tags `vX.Y.Z`; a collection of
+// applets tags `id/vX.Y.Z`. Each segment of the tag is encoded, so the slash is kept.
 function releaseUrl({ repository, tag }, asset) {
   return `https://github.com/${repository}/releases/download/${tag.split("/").map(encodeURIComponent).join("/")}/${asset}`;
 }

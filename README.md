@@ -177,14 +177,14 @@ A tag `v<versionName>` runs [app-release.yml](.github/workflows/app-release.yml)
 
 A debug or developer build accepts `let-applet dev install` over `adb`. A release build refuses it. Release builds install the applets bundled into the APK and the applets people add from **Add applet** in the Genesis menu, from a public GitHub repository or a downloaded bundle file. Genesis shows each build's origins and capabilities for review before installing it, and offers updates from the same source. In an applet repository, CI rebuilds every tagged version and publishes the release only when the rebuild matches the committed build; the [publishing guide](https://github.com/nirvanacp/let/blob/develop/factory/applets/guides/publishing.md) covers versions, tags and the reusable workflows, which live in the Let repository.
 
-`genesis.packages.json` lists the applets bundled into the APK, by applet id, which is also the applet's directory name. An entry such as `{ "id": "hn-bookmarks", "drawer": true }` also gives that applet its own icon in the Android app drawer, drawn from the manifest's `shell.icon` and accent color. An entry's `release` object pins the applet's published GitHub release:
+`genesis.packages.json` lists the applets bundled into the APK, by applet id: the `id` in the applet's `applet.json`, wherever its repository sits in the applets folder. An entry such as `{ "id": "hn-bookmarks", "drawer": true }` also gives that applet its own icon in the Android app drawer, drawn from the manifest's `shell.icon` and accent color. An entry's `release` object pins the applet's published GitHub release:
 
 ```json
 { "id": "hn-bookmarks", "drawer": true,
-  "release": { "repository": "nirvanacp/applets", "tag": "hn-bookmarks/v0.0.7", "sha256": "<SHA-256 of applet-hn-bookmarks.bundle.json>" } }
+  "release": { "repository": "nirvana-applets/hacker-news", "tag": "v0.0.7", "sha256": "<SHA-256 of applet-hn-bookmarks.bundle.json>" } }
 ```
 
-A release or developer build bundles only pinned releases, and fails when a selected applet has no `release` pin. It downloads `applet-<id>.bundle.json` and `applet-<id>.release.json` from the release into `target/genesis/releases/`, and fails unless the bundle's SHA-256 matches the pin and the release record, and the record is valid and names the applet and the pinned tag's version. A cached download that still passes these checks is reused, so a rebuild works offline; a damaged one is downloaded again. Each download times out after a minute. A debug build builds an applet from its source directory when the applets directory has it, and uses the pinned release otherwise.
+A release or developer build bundles only pinned releases, and fails when a selected applet has no `release` pin. It downloads `applet-<id>.bundle.json` and `applet-<id>.release.json` from the release into `target/genesis/releases/`, and fails unless the bundle's SHA-256 matches the pin and the release record, and the record is valid and names the applet and the pinned tag's version. A cached download that still passes these checks is reused, so a rebuild works offline; a damaged one is downloaded again. Each download times out after a minute. A debug build builds an applet from source when the applets folder has an applet with that id, and uses the pinned release otherwise. Two applets with one id in the applets folder fail the build.
 
 ## Workspace
 
