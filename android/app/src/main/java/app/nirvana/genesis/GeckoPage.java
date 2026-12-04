@@ -76,7 +76,7 @@ final class GeckoPage implements WebsitePage {
     private int moves;
     /** The id of the latest followLink request, and what to do with the page's answer to it. */
     private int followed;
-    private Consumer<Boolean> following;
+    private Consumer<JSONObject> following;
     /**
      * The id of the latest `route`, and what to do with the page's answer to its history step. A
      * later load, move or reload raises the id, so the steps still waiting stop.
@@ -190,8 +190,8 @@ final class GeckoPage implements WebsitePage {
         if (port == null) { load(url); return; }
         int id = ++followed;
         int before = moves;
-        following = taken -> {
-            if (!taken) { load(url); return; }
+        following = answer -> {
+            if (!answer.optBoolean("taken")) { load(url); return; }
             main.postDelayed(() -> { if (!destroyed && moves == before) load(url); }, LINK_FALLBACK_MS);
         };
         try { port.postMessage(new JSONObject().put("type", "followLink").put("id", id).put("url", url)); }
@@ -209,17 +209,17 @@ final class GeckoPage implements WebsitePage {
         int link = ++followed;
         int before = moves;
         long started = android.os.SystemClock.uptimeMillis();
-        following = taken -> {
+        following = answer -> {
             if (destroyed || id != routing) return;
-            if (!taken) {
-                WebsitePage.logRoute(page, "link", false, started);
+            if (!answer.optBoolean("taken")) {
+                WebsitePage.logLink(page, answer.optBoolean("found"), false, false, started);
                 routeHistory(id, url, false, docs);
                 return;
             }
             main.postDelayed(() -> {
                 if (destroyed || id != routing) return;
                 boolean moved = moves != before;
-                WebsitePage.logRoute(page, "link", moved, started);
+                WebsitePage.logLink(page, true, true, moved, started);
                 if (!moved) routeHistory(id, url, false, docs);
             }, ROUTE_ANSWER_MS);
         };
@@ -459,9 +459,9 @@ final class GeckoPage implements WebsitePage {
             case "windowLink" -> windowLink(message.optString("url"));
             case "followed" -> {
                 if (message.optInt("id") != followed || following == null) return;
-                Consumer<Boolean> result = following;
+                Consumer<JSONObject> result = following;
                 following = null;
-                result.accept(message.optBoolean("taken"));
+                result.accept(message);
             }
             case "routed" -> {
                 if (message.optInt("id") != routing || routed == null) return;

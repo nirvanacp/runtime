@@ -53,6 +53,13 @@ interface WebsitePage {
             "step", step, "answered", answered, "ms", android.os.SystemClock.uptimeMillis() - startedMs);
     }
 
+    /** Writes the link step of `route`: whether the page has the link and whether its script took the click. */
+    static void logLink(Views.Page page, boolean found, boolean taken, boolean answered, long startedMs) {
+        if (!DebugLog.any || !page.isContext()) return;
+        DebugLog.log(page.ref.optString("appletId"), "context.route", "id", page.role.substring("context:".length()),
+            "step", "link", "found", found, "taken", taken, "answered", answered, "ms", android.os.SystemClock.uptimeMillis() - startedMs);
+    }
+
     /**
      * Moves `delta` entries through the page's history. `unmoved` runs when nothing moved within
      * a second and the engine cannot move either.

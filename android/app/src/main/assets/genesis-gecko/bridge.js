@@ -33,7 +33,10 @@
         for (const listener of [...listeners]) listener({ data: message.data });
         return;
       case "followLink":
-        port.postMessage({ type: "followed", id: message.id, taken: followLink(message.url) });
+        {
+          const link = followLink(message.url);
+          port.postMessage({ type: "followed", id: message.id, found: link > 0, taken: link === 2 });
+        }
         return;
       case "route":
         route(message.url, message.replace, message.waitMs).then(result =>
@@ -83,14 +86,15 @@
   }
 
   // The same step as the shell's FOLLOW_LINK script for WebView: offers a navigation to the page as
-  // a click on its own link to the URL. True when the page's script took the click.
+  // a click on its own link to the URL. 2 when the page's script took the click, 1 when the page
+  // has the link but did not take it, 0 when it has no such link.
   function followLink(target) {
     try {
       const url = new URL(target);
-      if (url.origin !== location.origin) return false;
+      if (url.origin !== location.origin) return 0;
       const link = Array.prototype.find.call(document.querySelectorAll("a[href]"), a =>
         a.href === url.href && (!a.target || a.target === "_self") && !a.hasAttribute("download"));
-      if (!link) return false;
+      if (!link) return 0;
       let taken = false;
       let reached = false;
       const last = event => {
@@ -104,9 +108,9 @@
       } finally {
         window.removeEventListener("click", last);
       }
-      return !reached || taken;
+      return !reached || taken ? 2 : 1;
     } catch (error) {
-      return false;
+      return 0;
     }
   }
 

@@ -51,19 +51,20 @@ final class WebViewPage implements WebsitePage {
     /**
      * Offers a navigation to the page as a click on its own link to the URL. A single-page website
      * takes the click and routes inside the document, so its state, such as playing audio, stays.
-     * Answers true when the page's script prevented the click's default, or stopped the click before
+     * Answers 2 when the page's script prevented the click's default, or stopped the click before
      * the window, which leaves the page to route or follow the link itself. Otherwise the click is
-     * cancelled before the link moves, and the shell loads the URL itself.
+     * cancelled before the link moves, and the shell loads the URL itself: 1 when the page has the
+     * link, 0 when it has none.
      */
     private static final String FOLLOW_LINK = """
         (function (target) {
           try {
             var url = new URL(target);
-            if (url.origin !== location.origin) return false;
+            if (url.origin !== location.origin) return 0;
             var link = Array.prototype.find.call(document.querySelectorAll("a[href]"), function (a) {
               return a.href === url.href && (!a.target || a.target === "_self") && !a.hasAttribute("download");
             });
-            if (!link) return false;
+            if (!link) return 0;
             var taken = false;
             var reached = false;
             var last = function (event) {
@@ -77,9 +78,9 @@ final class WebViewPage implements WebsitePage {
             } finally {
               removeEventListener("click", last);
             }
-            return !reached || taken;
+            return !reached || taken ? 2 : 1;
           } catch (error) {
-            return false;
+            return 0;
           }
         })""";
 
@@ -255,7 +256,7 @@ final class WebViewPage implements WebsitePage {
         int before = moves;
         web.evaluateJavascript(FOLLOW_LINK + "(" + JSONObject.quote(url) + ")", result -> {
             if (destroyed) return;
-            if (!"true".equals(result)) { web.loadUrl(url); return; }
+            if (!"2".equals(result)) { web.loadUrl(url); return; }
             web.postDelayed(() -> {
                 if (!destroyed && moves == before) web.loadUrl(url);
             }, LINK_FALLBACK_MS);
@@ -271,15 +272,16 @@ final class WebViewPage implements WebsitePage {
         long started = android.os.SystemClock.uptimeMillis();
         web.evaluateJavascript(FOLLOW_LINK + "(" + JSONObject.quote(url) + ")", result -> {
             if (destroyed || id != routing) return;
-            if (!"true".equals(result)) {
-                WebsitePage.logRoute(page, "link", false, started);
+            boolean found = "1".equals(result) || "2".equals(result);
+            if (!"2".equals(result)) {
+                WebsitePage.logLink(page, found, false, false, started);
                 routeHistory(id, url, false, docs);
                 return;
             }
             web.postDelayed(() -> {
                 if (destroyed || id != routing) return;
                 boolean moved = moves != before;
-                WebsitePage.logRoute(page, "link", moved, started);
+                WebsitePage.logLink(page, true, true, moved, started);
                 if (!moved) routeHistory(id, url, false, docs);
             }, ROUTE_ANSWER_MS);
         });
