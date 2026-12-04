@@ -540,7 +540,11 @@ impl Host {
                 if !self.limits.activity {
                     return error(ErrorCode::UnknownMethod, "Holds are not available in this Genesis");
                 }
-                // A hold does not start a page: it applies once the page starts or is restored.
+                // A hold starts a page that waits for its turn, as routers that select a tab by a hold
+                // expect. A discarded or lazy page waits: the hold applies once it starts or is restored.
+                if self.session(applet_id).and_then(|s| s.contexts.get(&id)).is_some_and(|c| c.due()) {
+                    self.start_context(applet_id, &id, now);
+                }
                 self.hold(applet_id, &id, level, now);
                 ok()
             }
@@ -1018,6 +1022,16 @@ mod tests {
         let subscribe = json!({ "context": "c", "id": "w", "spec": { "list": "rows" } });
         assert_eq!(starts(&foreground_call(&mut host, "watch.subscribe", subscribe)), 0);
         assert!(host.discarded(APPLET, "c"));
+    }
+
+    #[test]
+    fn a_hold_starts_a_page_that_waits_for_its_turn() {
+        use crate::activity::tests::created;
+        let mut host = live_host();
+        assert!(host.start_context(APPLET, "a", 0));
+        let commands = foreground_call(&mut host, "context.hold", json!({ "id": "b", "level": "awake" }));
+        assert_eq!(created(&commands), ["b"], "a hold before the first commit starts the page");
+        assert!(created(&foreground_call(&mut host, "context.hold", json!({ "id": "b", "level": "running" }))).is_empty());
     }
 
     #[test]
