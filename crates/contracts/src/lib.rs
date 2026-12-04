@@ -916,6 +916,25 @@ pub enum ForegroundKind {
 pub struct Context {
     pub id: String,
     pub start_url: String,
+    /// `lazy`: the view is created the first time the applet uses the context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<ContextStart>,
+}
+
+/// When a context's view is created. The first context is never lazy.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ContextStart {
+    /// With the others, once the first context's page commits.
+    Eager,
+    /// The first time the applet uses the context: a page call, a navigation or `context.active`.
+    Lazy,
+}
+
+impl Context {
+    pub fn lazy(&self) -> bool {
+        self.start == Some(ContextStart::Lazy)
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

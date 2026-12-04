@@ -36,6 +36,8 @@ pub struct ContextView {
     /// The host discarded the view to free memory; `level` is None. Cleared by `start_context`,
     /// which restores the view.
     pub discarded: bool,
+    /// The manifest starts the context lazily: only a use of it starts it, never its turn.
+    pub lazy: bool,
 }
 
 impl ContextView {
@@ -47,6 +49,11 @@ impl ContextView {
     /// The context waits for its turn to start: it has no view, and was not discarded.
     pub fn waiting(&self) -> bool {
         !self.started() && !self.discarded
+    }
+
+    /// The context starts when its turn comes: it waits and is not lazy.
+    pub fn due(&self) -> bool {
+        self.waiting() && !self.lazy
     }
 }
 
@@ -67,6 +74,7 @@ impl ContextView {
             hold: None,
             last_view: None,
             discarded: false,
+            lazy: false,
         }
     }
 }

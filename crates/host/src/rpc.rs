@@ -1021,6 +1021,19 @@ mod tests {
     }
 
     #[test]
+    fn a_lazy_page_starts_when_the_applet_first_uses_it() {
+        use crate::activity::tests::{created, lazy_host};
+        let mut host = lazy_host();
+        let subscribe = json!({ "context": "c", "id": "w", "spec": { "list": "rows" } });
+        assert!(created(&foreground_call(&mut host, "watch.subscribe", subscribe)).is_empty(), "a watch waits for the page");
+        assert!(created(&foreground_call(&mut host, "context.hold", json!({ "id": "c", "level": "running" }))).is_empty());
+        assert_eq!(created(&foreground_call(&mut host, "context.active", json!({ "id": "c" }))), ["c"]);
+        let mut host = lazy_host();
+        let params = json!({ "context": "c", "generation": 1, "op": "read" });
+        assert_eq!(created(&foreground_call(&mut host, "page.call", params)), ["c"]);
+    }
+
+    #[test]
     fn context_active_is_unknown_where_pages_are_never_discarded() {
         let mut host = live_host();
         host.limits.discard = false;

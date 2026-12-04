@@ -575,7 +575,7 @@ impl Host {
         // Every context exists from the start, at the URL its view will load once it starts.
         for context in &manifest.contexts {
             let url = urls.get(&context.id).cloned().unwrap_or_else(|| context.start_url.clone());
-            session.contexts.insert(context.id.clone(), ContextView::at(url));
+            session.contexts.insert(context.id.clone(), ContextView { lazy: context.lazy(), ..ContextView::at(url) });
         }
         if debug_log::on(applet_id) {
             debug_log::host(applet_id, "applet.open", json!({ "revision": revision, "restored": session.restored }));

@@ -122,6 +122,11 @@ impl Host {
     /// A foreground call that names a context starts it, so the page the user is on never waits.
     /// A discarded context's view is restored instead, from the state the shell saved.
     pub fn start_context(&mut self, applet_id: &str, context_id: &str, now: u64) -> bool {
+        self.start_context_as(applet_id, context_id, false, now)
+    }
+
+    /// `start_context`; `parallel` when the context starts with the others, in its turn.
+    fn start_context_as(&mut self, applet_id: &str, context_id: &str, parallel: bool, now: u64) -> bool {
         if self.session(applet_id).and_then(|s| s.contexts.get(context_id)).is_none_or(|c| c.started()) {
             return false;
         }
@@ -132,8 +137,10 @@ impl Host {
         let Some(context) = session.contexts.get_mut(context_id) else { return false };
         let restore = std::mem::take(&mut context.discarded);
         if debug_log::on(applet_id) {
-            let event = if restore { "context.restore" } else { "context.start" };
-            debug_log::host(applet_id, event, json!({ "id": context_id }));
+            match restore {
+                true => debug_log::host(applet_id, "context.restore", json!({ "id": context_id })),
+                false => debug_log::host(applet_id, "context.start", json!({ "id": context_id, "lazy": context.lazy, "parallel": parallel })),
+            }
         }
         // A new view starts awake in the shell, and stays so while its first page loads.
         context.level = Some(ActivityLevel::Awake);
@@ -141,9 +148,9 @@ impl Host {
         let url = context.url.clone();
         let script = session.page_script.clone();
         // The waiting contexts start when this one's document commits, or after as long as a page may
-        // take to bind when it never does.
-        let waiting = session.contexts.values().any(|c| c.waiting());
-        session.start_next_at_ms = waiting.then_some(now + ready_ms);
+        // take to bind when it never does. A lazy one waits for its first use instead.
+        let due = session.contexts.values().any(|c| c.due());
+        session.start_next_at_ms = due.then_some(now + ready_ms);
         let covered = session.revealed.as_deref() != Some(context_id);
         let view = ViewRef { applet_id: applet_id.into(), role: Role::Context(context_id.into()) };
         let start_script = Some(script);
@@ -179,7 +186,8 @@ impl Host {
         }
     }
 
-    /// Starts every waiting context, in manifest order, of each applet in front whose turn has come.
+    /// Starts every waiting context that is not lazy, in manifest order, of each applet in front
+    /// whose turn has come.
     pub fn start_due_contexts(&mut self, now: u64) {
         let due = |s: &&Session| s.suspended_at_ms.is_none() && s.start_next_at_ms.is_some_and(|at| at <= now);
         let applets: Vec<String> = self.contexts.sessions.values().filter(due).map(|s| s.applet_id.clone()).collect();
@@ -188,12 +196,12 @@ impl Host {
                 .active_manifest(&applet_id)
                 .and_then(|(_, manifest)| {
                     let session = self.session(&applet_id)?;
-                    let waiting = |id: &&String| session.contexts.get(*id).is_some_and(|c| c.waiting());
+                    let waiting = |id: &&String| session.contexts.get(*id).is_some_and(|c| c.due());
                     Some(manifest.contexts.iter().map(|c| &c.id).filter(waiting).cloned().collect())
                 })
                 .unwrap_or_default();
             for id in waiting {
-                self.start_context(&applet_id, &id, now);
+                self.start_context_as(&applet_id, &id, true, now);
             }
             if let Some(session) = self.session_mut(&applet_id) {
                 session.start_next_at_ms = None;
@@ -312,7 +320,7 @@ pub(crate) mod tests {
         let mut host = Host::default();
         let mut session = Session::new(APPLET.into(), 1, false);
         for context in &manifest.contexts {
-            session.contexts.insert(context.id.clone(), ContextView::at(context.start_url.clone()));
+            session.contexts.insert(context.id.clone(), ContextView { lazy: context.lazy(), ..ContextView::at(context.start_url.clone()) });
         }
         host.applets.install_in_memory(manifest);
         host.contexts.sessions.insert(APPLET.into(), session);
@@ -472,6 +480,65 @@ pub(crate) mod tests {
         let mut host = started_host(true);
         let commands = host.dispatch(ShellEvent::TrimMemory { level: 10 }).expect("dispatch");
         assert!(discarded_views(&commands).is_empty(), "a low trim keeps the pages");
+    }
+
+    /// A live host whose context `c` starts lazily.
+    pub fn lazy_host() -> Host {
+        let mut host = live_host();
+        host.context_mut(APPLET, "c").expect("context").lazy = true;
+        host
+    }
+
+    #[test]
+    fn a_lazy_page_does_not_start_with_the_others() {
+        let mut host = lazy_host();
+        host.start_context(APPLET, "a", 1_000);
+        host.out.clear();
+        host.context_committed(APPLET, 1_500);
+        host.start_due_contexts(1_500);
+        assert_eq!(created(&host.out), ["b"]);
+        let mut host = lazy_host();
+        host.start_context(APPLET, "a", 1_000);
+        host.out.clear();
+        host.start_due_contexts(1_000 + host.limits.document_ready_ms);
+        assert_eq!(created(&host.out), ["b"], "nor after the fallback");
+        assert!(host.context_mut(APPLET, "c").expect("context").waiting());
+    }
+
+    #[test]
+    fn only_a_lazy_page_left_sets_no_fallback() {
+        let mut host = lazy_host();
+        host.start_context(APPLET, "b", 1_000);
+        host.start_context(APPLET, "a", 1_000);
+        assert_eq!(host.session(APPLET).and_then(|s| s.start_next_at_ms), None);
+    }
+
+    /// The import check of a bundle whose contexts start as `starts` says, in order `a`, `b`.
+    fn import_check(starts: [Option<&str>; 2]) -> Result<(), String> {
+        let context = |id: &str, start: Option<&str>| {
+            let mut context = json!({ "id": id, "startUrl": format!("https://example.com/{id}") });
+            if let Some(start) = start {
+                context["start"] = json!(start);
+            }
+            context
+        };
+        let compat = json!({ "manifestSchema": 6, "bundleFormat": 1, "protocol": 1, "adapterApi": 1, "sdk": "0", "tools": "0", "builtAt": "0" });
+        let manifest = json!({
+            "schemaVersion": 6, "id": APPLET, "name": "Test", "origins": ["https://example.com"],
+            "foreground": { "kind": "web", "entry": "index.html" },
+            "contexts": [context("a", starts[0]), context("b", starts[1])], "capabilities": {}
+        });
+        let envelope = json!({ "bundle": { "format": 1, "compat": compat, "manifest": manifest, "files": [] }, "entries": [] });
+        let envelope: ImportEnvelope = serde_json::from_value(envelope).map_err(|e| e.to_string())?;
+        crate::imports::parse_bundle(&envelope).map(|_| ()).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn the_first_page_may_not_start_lazily() {
+        assert_eq!(import_check([None, Some("lazy")]), Ok(()));
+        assert_eq!(import_check([Some("eager"), Some("eager")]), Ok(()));
+        assert!(import_check([Some("lazy"), None]).is_err_and(|e| e.contains("cannot start lazily")));
+        assert!(import_check([None, Some("later")]).is_err(), "only eager and lazy are starts");
     }
 
     #[test]
