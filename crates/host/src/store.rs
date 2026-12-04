@@ -13,10 +13,12 @@
 //! after a start. A file older than `PERSISTED_MAX_AGE_MS` is deleted unread.
 //!
 //! A website often renders after the page's first read, and no message says that an empty page
-//! is done. So a value that read nothing, a list without items or a null, is written only once it
-//! has stayed that way for the hold, which is the time a page has to become ready
-//! (`documentReadyMs`). Until then the file keeps the value before it, and a lookup is answered
-//! with that value. A value that read nothing is never served itself: it shows nothing.
+//! is done: a covered page can rest, or stall, with its list still empty. So a value that read
+//! nothing, a list without items or a null, never replaces a kept value that has data: the file
+//! keeps that value, and a lookup is answered with it, until the page reads data again. With no
+//! such value, an empty one is written once it has stayed that way for the hold, which is the time
+//! a page has to become ready (`documentReadyMs`). A value that read nothing is never served
+//! itself: it shows nothing.
 use crate::debug_log;
 use crate::sink::{EventSink, deliver};
 use genesis_contracts::{EmitKind, ShellEvent};
@@ -112,7 +114,7 @@ pub fn initialized() -> bool {
 }
 
 /// Starts the thread; `root` is `<files>/applets`, and `empty_hold_ms` is how long a value that
-/// read nothing waits before it replaces the one before it.
+/// read nothing, and replaced no value with data, waits before it is written.
 pub fn start(root: PathBuf, empty_hold_ms: u64, sink: Arc<dyn EventSink>) -> Result<(), String> {
     if initialized() {
         return Ok(());
@@ -257,18 +259,12 @@ struct Entry {
 }
 
 impl Entry {
-    /// The value read nothing and the page may not have rendered yet.
-    fn held(&self, now: u64, hold_ms: u64) -> bool {
-        self.empty_since.is_some_and(|since| now < since + hold_ms)
-    }
-
     /// The value a lookup is answered with, and when it last changed: the value itself when it
-    /// has data, or the one before it while it is held.
-    fn cached(&self, now: u64, hold_ms: u64) -> Option<(Value, u64)> {
+    /// has data, or else the one with data it replaced.
+    fn cached(&self) -> Option<(Value, u64)> {
         match &self.snapshot {
             Some(snapshot) if !empty(snapshot) => Some((snapshot.clone(), self.at)),
-            _ if self.held(now, hold_ms) => self.before.clone(),
-            _ => None,
+            _ => self.before.clone(),
         }
     }
 
@@ -281,8 +277,9 @@ impl Entry {
     }
 
     /// When the value may be written (milliseconds of the thread's clock); `None` when no write waits.
+    /// An empty value is never written over the value with data it replaced.
     fn write_at(&self, hold_ms: u64) -> Option<u64> {
-        if !(self.persist && self.unsaved && self.snapshot.is_some()) {
+        if !(self.persist && self.unsaved && self.snapshot.is_some()) || self.before.is_some() {
             return None;
         }
         let interval = self.written_ms.map_or(0, |written| written + WRITE_INTERVAL_MS);
@@ -304,7 +301,7 @@ struct Saved {
 
 struct Store {
     root: PathBuf,
-    /// How long a value that read nothing waits before it is written and the value before it is dropped.
+    /// How long a value that read nothing, and replaced no value with data, waits before it is written.
     empty_hold_ms: u64,
     values: HashMap<Key, Entry>,
     /// Applets whose persisted values were read since the start.
@@ -397,13 +394,9 @@ impl Store {
     fn get(&mut self, key: Key, spec: u64, serial: u64) -> Option<ShellEvent> {
         self.load(&key.applet_id);
         self.clock += 1;
-        let (now, hold_ms) = (self.now(), self.empty_hold_ms);
         let entry = self.values.get_mut(&key).filter(|e| e.spec == spec)?;
         entry.used = self.clock;
-        if !entry.held(now, hold_ms) {
-            entry.before = None;
-        }
-        let (snapshot, at) = entry.cached(now, hold_ms)?;
+        let (snapshot, at) = entry.cached()?;
         let Key { applet_id, context, stream, url } = key;
         Some(ShellEvent::StoreCached { applet_id, context, stream, serial, url, at, snapshot })
     }
@@ -506,7 +499,6 @@ impl Store {
             entry.written_ms = Some(now);
             if written.is_ok() {
                 entry.unsaved = false;
-                entry.before = None;
                 entry.saved_bytes = bytes.len() as u64;
             }
             applets.insert(key.applet_id);
@@ -612,4 +604,53 @@ pub fn empty(snapshot: &Value) -> bool {
 
 fn json_len(value: &Value) -> usize {
     serde_json::to_vec(value).map_or(usize::MAX, |b| b.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> Store {
+        let root = std::env::temp_dir().join(format!("genesis-store-test-{}-{}", std::process::id(), fnv(format!("{:?}", Instant::now()).as_bytes())));
+        Store { root, empty_hold_ms: 100, values: HashMap::new(), loaded: HashSet::new(), clock: 0, started: Instant::now() }
+    }
+
+    fn snapshot(order: &[&str]) -> Emit {
+        let records: serde_json::Map<String, Value> = order.iter().map(|k| (k.to_string(), json!({ "id": k }))).collect();
+        let data = json!({ "status": "ready", "order": order, "records": records });
+        Emit { key: Key::new("a", "c", "home", "https://example.com/home"), spec: 1, kind: EmitKind::Snapshot, generation: 1, n: 1, seq: 0, data: serde_json::to_vec(&data).expect("json"), persist: true }
+    }
+
+    fn cached_order(store: &mut Store) -> Option<Value> {
+        match store.get(Key::new("a", "c", "home", "https://example.com/home"), 1, 1)? {
+            ShellEvent::StoreCached { snapshot, .. } => snapshot.get("order").cloned(),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_empty_read_never_replaces_a_kept_value_with_data() {
+        let mut store = store();
+        store.apply(snapshot(&["1", "2"]));
+        store.write_due();
+        store.apply(snapshot(&[]));
+        store.started -= Duration::from_millis(1_000);
+        assert_eq!(store.next_write(), None);
+        store.write_due();
+        assert_eq!(cached_order(&mut store), Some(json!(["1", "2"])));
+        let file: Saved = serde_json::from_slice(&std::fs::read(store.file(&snapshot(&[]).key)).expect("file")).expect("saved");
+        assert_eq!(file.snapshot.get("order"), Some(&json!(["1", "2"])));
+        store.apply(snapshot(&["3"]));
+        assert_eq!(cached_order(&mut store), Some(json!(["3"])));
+        let _ = std::fs::remove_dir_all(&store.root);
+    }
+
+    #[test]
+    fn an_empty_read_with_nothing_kept_is_written_after_the_hold() {
+        let mut store = store();
+        store.apply(snapshot(&[]));
+        assert_eq!(cached_order(&mut store), None);
+        assert!(store.next_write().is_some());
+        let _ = std::fs::remove_dir_all(&store.root);
+    }
 }
