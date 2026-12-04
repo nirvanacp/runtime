@@ -503,7 +503,14 @@ pub enum ShellCommand {
     CreateView { view: ViewRef, url: String, origins: Vec<String>, start_script: Option<String> },
     DestroyView { view: ViewRef },
     /// `push` is `loadUrl`; `replace` is `location.replace(url)`, with `loadUrl` when the page cannot run script.
-    LoadUrl { view: ViewRef, url: String, mode: NavigateMode },
+    /// `same_document` asks the page to route to `url` itself; see `WebsitePage.route`.
+    LoadUrl {
+        view: ViewRef,
+        url: String,
+        mode: NavigateMode,
+        #[serde(default)]
+        same_document: bool,
+    },
     /// Hides the splash of `applet_id`'s window.
     RevealForeground { applet_id: Option<String> },
     /// Moves the context's WebView above the foreground and shows the website bar.
@@ -1153,6 +1160,9 @@ pub struct Limits {
     /// The user turned this applet's debug log on: documents send their events with `debug.log`.
     #[serde(default)]
     pub debug_log: bool,
+    /// The shell routes a `context.navigate` with `sameDocument` inside the page. Absent in an older Genesis.
+    #[serde(default)]
+    pub in_page_navigation: bool,
 }
 
 fn default_input_burst() -> u32 {
@@ -1188,6 +1198,7 @@ impl Default for Limits {
             input_burst: default_input_burst(),
             input_refill_ms: default_input_refill_ms(),
             debug_log: false,
+            in_page_navigation: true,
         }
     }
 }
@@ -1336,6 +1347,9 @@ pub enum Call {
         url: String,
         #[serde(default)]
         mode: NavigateMode,
+        /// The applet asks the page to route inside its document. The shell falls back to a load.
+        #[serde(default)]
+        same_document: bool,
     },
     /// Goes back `steps` entries (1 when absent).
     #[serde(rename = "context.back")]

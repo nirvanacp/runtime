@@ -385,7 +385,7 @@ impl Host {
                 self.out.push(ShellCommand::PostNotification { applet_id, id, title, body, url });
                 Outcome::Now(Ok(json!({ "posted": true })))
             }
-            Call::ContextNavigate { id, url, mode } => {
+            Call::ContextNavigate { id, url, mode, same_document } => {
                 let Some(target) = self.context_view(applet_id, &id) else { return unknown_context(&id) };
                 // Any http or https origin: an undeclared one presents as website.
                 let Some(url) = web_url(&url) else {
@@ -397,8 +397,14 @@ impl Host {
                     self.start_context(applet_id, &id, now);
                     return ok();
                 }
+                // The page routes only on its own origin, and only while its document is bound.
+                let origin = |u: &str| url::Url::parse(u).map(|u| u.origin().ascii_serialization()).ok();
+                let context = self.session(applet_id).and_then(|s| s.contexts.get(&id));
+                let current = context.filter(|c| c.navigating_since.is_none()).and_then(|c| origin(&c.url));
+                let bound = self.documents.current(&target).is_some();
+                let same_document = same_document && bound && current.is_some() && current == origin(&url);
                 self.begin_load(&target, now);
-                self.out.push(ShellCommand::LoadUrl { view: target, url, mode });
+                self.out.push(ShellCommand::LoadUrl { view: target, url, mode, same_document });
                 ok()
             }
             Call::ContextBack { id, steps } => {
@@ -843,4 +849,60 @@ fn web_url(value: &str) -> Option<String> {
         return None;
     }
     Some(url.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activity::tests::{APPLET, live_host, view};
+
+    /// The `same_document` of the `LoadUrl` a foreground `context.navigate` to `url` sends.
+    fn navigate(host: &mut Host, url: &str) -> Option<bool> {
+        let foreground = ViewRef { applet_id: APPLET.into(), role: Role::Foreground };
+        let params = json!({ "id": "a", "url": url, "sameDocument": true });
+        host.out.clear();
+        let outcome = host.call(&foreground, "foreground", 1, "context.navigate", params, 1_000);
+        assert!(matches!(outcome, Outcome::Now(Ok(_))));
+        host.out.iter().find_map(|c| match c {
+            ShellCommand::LoadUrl { same_document, .. } => Some(*same_document),
+            _ => None,
+        })
+    }
+
+    /// A host whose context `a` started and bound its document at its start URL.
+    fn bound_host() -> Host {
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 0);
+        host.documents.bind(&view("a"), "https://example.com/a", true, false);
+        host
+    }
+
+    #[test]
+    fn same_document_reaches_the_shell_for_a_bound_page_on_its_origin() {
+        let mut host = bound_host();
+        assert_eq!(navigate(&mut host, "https://example.com/post/1"), Some(true));
+    }
+
+    #[test]
+    fn same_document_is_dropped_for_another_origin() {
+        let mut host = bound_host();
+        assert_eq!(navigate(&mut host, "https://other.example/post/1"), Some(false));
+    }
+
+    #[test]
+    fn same_document_is_dropped_while_the_page_is_not_bound() {
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 0);
+        assert_eq!(navigate(&mut host, "https://example.com/post/1"), Some(false));
+        host.documents.bind(&view("a"), "https://example.com/a", true, false);
+        host.context_mut(APPLET, "a").expect("context").navigating_since = Some(500);
+        assert_eq!(navigate(&mut host, "https://example.com/post/1"), Some(false));
+    }
+
+    #[test]
+    fn a_page_that_has_not_started_starts_at_the_url() {
+        let mut host = live_host();
+        assert_eq!(navigate(&mut host, "https://example.com/post/1"), None);
+        assert_eq!(crate::activity::tests::created(&host.out), ["a"]);
+    }
 }

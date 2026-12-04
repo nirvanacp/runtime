@@ -35,8 +35,52 @@
       case "followLink":
         port.postMessage({ type: "followed", id: message.id, taken: followLink(message.url) });
         return;
+      case "route":
+        route(message.url, message.replace, message.waitMs).then(result =>
+          port.postMessage({ type: "routed", id: message.id, pushed: result.pushed, answered: result.answered }));
+        return;
     }
   });
+
+  // The history step of the shell's route ladder: pushes (or replaces) the entry, tells the site with
+  // a popstate event, and answers whether the site changed the page: a node added or removed under
+  // <html> within waitMs, with the document still on the target's origin. This world's history
+  // reaches the session's, and the event crosses to the page's listeners; its state is null, so
+  // nothing is cloned across worlds. `pushed` says the entry changed, so a fallback load replaces it.
+  function route(target, replace, waitMs) {
+    let url;
+    try { url = new URL(target); } catch (error) { return Promise.resolve({ pushed: false, answered: false }); }
+    if (url.origin !== location.origin) return Promise.resolve({ pushed: false, answered: false });
+    if (url.href === location.href) return Promise.resolve({ pushed: false, answered: true });
+    return new Promise(resolve => {
+      let changed = false;
+      let pushed = false;
+      let done = false;
+      let timer = 0;
+      const observer = new MutationObserver(records => {
+        if (changed || !records.some(r => r.addedNodes.length || r.removedNodes.length)) return;
+        changed = true;
+        requestAnimationFrame(finish);
+      });
+      function finish() {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        observer.disconnect();
+        resolve({ pushed, answered: changed && location.origin === url.origin });
+      }
+      try {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        history[replace ? "replaceState" : "pushState"](null, "", url.href);
+        pushed = true;
+        window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+      } catch (error) {
+        finish();
+        return;
+      }
+      timer = setTimeout(finish, waitMs);
+    });
+  }
 
   // The same step as the shell's FOLLOW_LINK script for WebView: offers a navigation to the page as
   // a click on its own link to the URL. True when the page's script took the click.

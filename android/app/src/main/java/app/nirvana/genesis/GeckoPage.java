@@ -75,6 +75,9 @@ final class GeckoPage implements WebsitePage {
     /** The id of the latest followLink request, and what to do with the page's answer to it. */
     private int followed;
     private Consumer<Boolean> following;
+    /** The id of the latest `route`, and what to do with the page's answer to its history step. */
+    private int routing;
+    private Consumer<JSONObject> routed;
     private boolean canGoBack;
     private boolean destroyed;
     /** The website's own dialog (alert, confirm, prompt) on screen; null when none. */
@@ -154,9 +157,13 @@ final class GeckoPage implements WebsitePage {
 
     @Override public String url() { return url; }
 
-    @Override public void load(String url) { whenReady(() -> session.loadUri(url)); }
+    @Override public void load(String url) {
+        routing++;
+        whenReady(() -> session.loadUri(url));
+    }
 
     @Override public void replace(String url) {
+        routing++;
         whenReady(() -> {
             expectedIndex = Math.max(0, history.index());
             session.load(new GeckoSession.Loader().uri(url).flags(GeckoSession.LOAD_FLAGS_REPLACE_HISTORY));
@@ -169,6 +176,7 @@ final class GeckoPage implements WebsitePage {
      * LINK_FALLBACK_MS, the URL loads.
      */
     @Override public void followLink(String url) {
+        routing++;
         if (port == null) { load(url); return; }
         int id = ++followed;
         int before = moves;
@@ -178,6 +186,59 @@ final class GeckoPage implements WebsitePage {
         };
         try { port.postMessage(new JSONObject().put("type", "followLink").put("id", id).put("url", url)); }
         catch (JSONException error) { load(url); }
+    }
+
+    /**
+     * The bridge content script runs both page steps: the link step of followLink, then the
+     * history step, which answers `routed` once the site changed the page or ROUTE_ANSWER_MS passed.
+     */
+    @Override public void route(String url, boolean replace) {
+        int id = ++routing;
+        if (replace || port == null) { routeHistory(id, url, replace); return; }
+        int link = ++followed;
+        int before = moves;
+        long started = android.os.SystemClock.uptimeMillis();
+        following = taken -> {
+            if (destroyed || id != routing) return;
+            if (!taken) {
+                WebsitePage.logRoute(page, "link", false, started);
+                routeHistory(id, url, false);
+                return;
+            }
+            main.postDelayed(() -> {
+                if (destroyed || id != routing) return;
+                boolean moved = moves != before;
+                WebsitePage.logRoute(page, "link", moved, started);
+                if (!moved) routeHistory(id, url, false);
+            }, ROUTE_ANSWER_MS);
+        };
+        try { port.postMessage(new JSONObject().put("type", "followLink").put("id", link).put("url", url)); }
+        catch (JSONException error) { following = null; routeHistory(id, url, false); }
+    }
+
+    private void routeHistory(int id, String url, boolean replace) {
+        long started = android.os.SystemClock.uptimeMillis();
+        routed = answer -> {
+            if (destroyed || id != routing) return;
+            boolean answered = answer.optBoolean("answered");
+            WebsitePage.logRoute(page, "history", answered, started);
+            if (!answered) routeLoad(url, replace, answer.optBoolean("pushed"));
+        };
+        if (port == null) { routed.accept(new JSONObject()); return; }
+        try {
+            port.postMessage(new JSONObject().put("type", "route").put("id", id).put("url", url).put("replace", replace)
+                .put("waitMs", ROUTE_ANSWER_MS));
+        } catch (JSONException error) {
+            routed.accept(new JSONObject());
+        }
+    }
+
+    /** The last step of `route`: a load that replaces the entry the history step made, if it made one. */
+    private void routeLoad(String url, boolean replace, boolean pushed) {
+        routed = null;
+        WebsitePage.logRoute(page, "load", false, android.os.SystemClock.uptimeMillis());
+        if (pushed || replace) replace(url);
+        else load(url);
     }
 
     /** GeckoView moves to the exact entry; there is no entry skipping to work around, as in WebView. */
@@ -371,6 +432,12 @@ final class GeckoPage implements WebsitePage {
                 Consumer<Boolean> result = following;
                 following = null;
                 result.accept(message.optBoolean("taken"));
+            }
+            case "routed" -> {
+                if (message.optInt("id") != routing || routed == null) return;
+                Consumer<JSONObject> result = routed;
+                routed = null;
+                result.accept(message);
             }
             default -> { /* An older content script's message; nothing to do. */ }
         }

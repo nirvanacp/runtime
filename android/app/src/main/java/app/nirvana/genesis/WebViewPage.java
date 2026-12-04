@@ -83,6 +83,54 @@ final class WebViewPage implements WebsitePage {
           }
         })""";
 
+    /**
+     * The history step of `route`, in the page. Pushes (or replaces) the entry, tells the site with
+     * a `popstate` event and watches for a node added or removed under `<html>`; `ROUTE_ANSWER`
+     * reads the result later. Answers 0 for another origin or an error before the entry changed,
+     * 1 when it changed, 2 when the page is already at the URL, 3 for an error after the change.
+     */
+    private static final String ROUTE = """
+        (function (target, replace) {
+          var key = Symbol.for("genesis.route");
+          var changed = false;
+          try {
+            var url = new URL(target);
+            if (url.origin !== location.origin) return 0;
+            if (url.href === location.href) return 2;
+            var last = window[key];
+            if (last) last.observer.disconnect();
+            var state = { origin: url.origin, changed: false, observer: null };
+            state.observer = new MutationObserver(function (records) {
+              for (var i = 0; i < records.length; i++) {
+                if (records[i].addedNodes.length || records[i].removedNodes.length) {
+                  state.changed = true;
+                  state.observer.disconnect();
+                  return;
+                }
+              }
+            });
+            Object.defineProperty(window, key, { value: state, configurable: true });
+            state.observer.observe(document.documentElement, { childList: true, subtree: true });
+            history[replace ? "replaceState" : "pushState"](null, "", url.href);
+            changed = true;
+            dispatchEvent(new PopStateEvent("popstate", { state: null }));
+            return 1;
+          } catch (error) {
+            return changed ? 3 : 0;
+          }
+        })""";
+
+    /** Whether the site answered the `ROUTE` step: a node changed and the document is on the target's origin. */
+    private static final String ROUTE_ANSWER = """
+        (function () {
+          var key = Symbol.for("genesis.route");
+          var state = window[key];
+          if (!state) return false;
+          state.observer.disconnect();
+          delete window[key];
+          return state.changed && location.origin === state.origin;
+        })()""";
+
     private final Activity activity;
     private final Views.Listener listener;
     private final Views.Page page;
@@ -108,6 +156,8 @@ final class WebViewPage implements WebsitePage {
     private String lastUrl;
     /** Counts navigation starts and commits, so a fallback can see whether anything moved. */
     private int moves;
+    /** The id of the latest `route`; a step of an earlier one, or one a later load overtook, stops. */
+    private int routing;
     private boolean destroyed;
     /** The level last applied; a new page is awake. */
     private String level = "awake";
@@ -181,9 +231,13 @@ final class WebViewPage implements WebsitePage {
 
     @Override public String url() { return web.getUrl(); }
 
-    @Override public void load(String url) { web.loadUrl(url); }
+    @Override public void load(String url) {
+        routing++;
+        web.loadUrl(url);
+    }
 
     @Override public void replace(String url) {
+        routing++;
         String replace = "(location.replace(" + JSONObject.quote(url) + "), true)";
         web.evaluateJavascript(replace, result -> {
             if (!destroyed && !"true".equals(result)) web.loadUrl(url);
@@ -195,6 +249,7 @@ final class WebViewPage implements WebsitePage {
      * callback, the URL loads as before. The time counts from the callback, as in go().
      */
     @Override public void followLink(String url) {
+        routing++;
         int before = moves;
         web.evaluateJavascript(FOLLOW_LINK + "(" + JSONObject.quote(url) + ")", result -> {
             if (destroyed) return;
@@ -203,6 +258,57 @@ final class WebViewPage implements WebsitePage {
                 if (!destroyed && moves == before) web.loadUrl(url);
             }, LINK_FALLBACK_MS);
         });
+    }
+
+    /** Each step waits ROUTE_ANSWER_MS from its script's callback, as followLink and go() count. */
+    @Override public void route(String url, boolean replace) {
+        int id = ++routing;
+        if (replace) { routeHistory(id, url, true); return; }
+        int before = moves;
+        long started = android.os.SystemClock.uptimeMillis();
+        web.evaluateJavascript(FOLLOW_LINK + "(" + JSONObject.quote(url) + ")", result -> {
+            if (destroyed || id != routing) return;
+            if (!"true".equals(result)) {
+                WebsitePage.logRoute(page, "link", false, started);
+                routeHistory(id, url, false);
+                return;
+            }
+            web.postDelayed(() -> {
+                if (destroyed || id != routing) return;
+                boolean moved = moves != before;
+                WebsitePage.logRoute(page, "link", moved, started);
+                if (!moved) routeHistory(id, url, false);
+            }, ROUTE_ANSWER_MS);
+        });
+    }
+
+    private void routeHistory(int id, String url, boolean replace) {
+        long started = android.os.SystemClock.uptimeMillis();
+        web.evaluateJavascript(ROUTE + "(" + JSONObject.quote(url) + ", " + replace + ")", result -> {
+            if (destroyed || id != routing) return;
+            if ("2".equals(result)) { WebsitePage.logRoute(page, "history", true, started); return; }
+            if (!"1".equals(result)) {
+                WebsitePage.logRoute(page, "history", false, started);
+                routeLoad(url, replace, "3".equals(result));
+                return;
+            }
+            web.postDelayed(() -> {
+                if (destroyed || id != routing) return;
+                web.evaluateJavascript(ROUTE_ANSWER, answer -> {
+                    if (destroyed || id != routing) return;
+                    boolean answered = "true".equals(answer);
+                    WebsitePage.logRoute(page, "history", answered, started);
+                    if (!answered) routeLoad(url, replace, true);
+                });
+            }, ROUTE_ANSWER_MS);
+        });
+    }
+
+    /** The last step of `route`: a load that replaces the entry the history step made, if it made one. */
+    private void routeLoad(String url, boolean replace, boolean changed) {
+        WebsitePage.logRoute(page, "load", false, android.os.SystemClock.uptimeMillis());
+        if (changed || replace) replace(url);
+        else load(url);
     }
 
     /**

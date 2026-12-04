@@ -30,6 +30,27 @@ interface WebsitePage {
      */
     void followLink(String url);
 
+    /** How long the page has to answer a step of `route`, from the callback of the script that started it. */
+    long ROUTE_ANSWER_MS = 400;
+
+    /**
+     * Asks the page to show `url` without a new document. `replace` swaps the current entry.
+     * Falls back to a load that replaces the entry it made, so history has one entry either way.
+     *
+     * The steps: the page's own link to the URL (push only), which answers when it moves within
+     * ROUTE_ANSWER_MS; then `history.pushState` (or `replaceState`) and a `popstate` event, which
+     * answers when a node is added or removed under `<html>` within ROUTE_ANSWER_MS; then the load.
+     * A later `route`, `load`, `replace` or `followLink` cancels the steps still waiting.
+     */
+    void route(String url, boolean replace);
+
+    /** Writes one step of `route` to the applet's debug log: `link`, `history` or `load`. No URL. */
+    static void logRoute(Views.Page page, String step, boolean answered, long startedMs) {
+        if (!DebugLog.any || !page.isContext()) return;
+        DebugLog.log(page.ref.optString("appletId"), "context.route", "id", page.role.substring("context:".length()),
+            "step", step, "answered", answered, "ms", android.os.SystemClock.uptimeMillis() - startedMs);
+    }
+
     /**
      * Moves `delta` entries through the page's history. `unmoved` runs when nothing moved within
      * a second and the engine cannot move either.
