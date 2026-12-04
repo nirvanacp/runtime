@@ -101,7 +101,7 @@ The applet bundled into the APK includes these npm packages in its compiled user
 | react-dom | 19.3.1 | MIT | <https://github.com/facebook/react> |
 | scheduler | 0.28.0 | MIT | <https://github.com/facebook/react> |
 
-It also includes `@nirvanacp/sdk` and `@nirvanacp/core` from this project's Let framework.
+It also includes `@nirvanacp/sdk` and `@nirvanacp/let` from this project's Let framework.
 
 ## Go
 

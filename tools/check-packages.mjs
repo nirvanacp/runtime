@@ -6,14 +6,15 @@ import { checkLayout, findApplets, importLet, readWorkspace, root } from './work
 // The applet tools of the Let checkout that genesis.workspace.json names.
 const { readApplet, requireValue } = await importLet('packages/applet-tools/src/manifest.mjs');
 const { appletCompat, formatMismatches } = await importLet('packages/applet-tools/src/compat.mjs');
-const PACKAGES = ['packages/core', 'packages/sdk', 'packages/applet-tools', 'packages/servelet-tools'];
+// The packages that carry FRAMEWORK_VERSION. @nirvanacp/let has its own version.
+const PACKAGES = ['packages/sdk', 'packages/applet-tools', 'packages/servelet-tools'];
 
-/** `COMPAT` and `FRAMEWORK_VERSION` as written in Let's `packages/core/src/compat.ts`. */
+/** `COMPAT` and `FRAMEWORK_VERSION` as written in Let's `packages/let/src/compat.ts`. */
 async function typescriptTable() {
-  const source = await readFile(path.join(readWorkspace().letDirectory, 'packages/core/src/compat.ts'), 'utf8');
+  const source = await readFile(path.join(readWorkspace().letDirectory, 'packages/let/src/compat.ts'), 'utf8');
   const body = source.match(/export const COMPAT = \{([^}]*)\}/)?.[1];
   const framework = source.match(/export const FRAMEWORK_VERSION = "([^"]+)"/)?.[1];
-  requireValue(body && framework, 'Let\'s packages/core/src/compat.ts must define COMPAT and FRAMEWORK_VERSION');
+  requireValue(body && framework, 'Let\'s packages/let/src/compat.ts must define COMPAT and FRAMEWORK_VERSION');
   const table = {};
   for (const [, name, value] of body.matchAll(/^\s*([A-Za-z]+):\s*(\d+),/gm)) table[name] = Number(value);
   return { table, framework };
@@ -43,14 +44,20 @@ export async function checkCompatMirror() {
   return { table, framework };
 }
 
-/** Fails unless the framework packages carry FRAMEWORK_VERSION and point at each other with it. */
+/**
+ * Fails unless the framework packages carry FRAMEWORK_VERSION and point at each other with it, and
+ * at `@nirvanacp/let` with its own exact version.
+ */
 export async function checkFrameworkVersions(framework) {
   const problems = [];
+  const readPackage = async directory => JSON.parse(await readFile(path.join(readWorkspace().letDirectory, directory, 'package.json'), 'utf8'));
+  const shared = (await readPackage('packages/let')).version;
   for (const directory of PACKAGES) {
-    const json = JSON.parse(await readFile(path.join(readWorkspace().letDirectory, directory, 'package.json'), 'utf8'));
+    const json = await readPackage(directory);
     if (json.version !== framework) problems.push(`  ${json.name} version ${json.version}, expected ${framework}`);
     for (const [name, range] of Object.entries({ ...json.dependencies, ...json.devDependencies, ...json.peerDependencies })) {
-      if (name.startsWith('@nirvanacp/') && range !== framework) problems.push(`  ${json.name} depends on ${name} ${range}, expected ${framework}`);
+      const expected = name === '@nirvanacp/let' ? shared : framework;
+      if (name.startsWith('@nirvanacp/') && range !== expected) problems.push(`  ${json.name} depends on ${name} ${range}, expected ${expected}`);
     }
   }
   requireValue(problems.length === 0, `Framework package versions differ from FRAMEWORK_VERSION:\n${problems.join('\n')}`);
