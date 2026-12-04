@@ -403,7 +403,13 @@ impl Host {
                 let current = context.filter(|c| c.navigating_since.is_none()).and_then(|c| origin(&c.url));
                 let bound = self.documents.current(&target).is_some();
                 let same_document = same_document && bound && current.is_some() && current == origin(&url);
-                self.begin_load(&target, now);
+                // A page routed to the URL it is on does nothing and reports no commit, so it does
+                // not count as loading; without `sameDocument` the same call reloads it.
+                let parsed = |u: &str| url::Url::parse(u).ok();
+                let here = same_document && context.is_some_and(|c| parsed(&c.url).is_some() && parsed(&c.url) == parsed(&url));
+                if !here {
+                    self.begin_load(&target, now);
+                }
                 self.out.push(ShellCommand::LoadUrl { view: target, url, mode, same_document });
                 ok()
             }
@@ -897,6 +903,16 @@ mod tests {
         host.documents.bind(&view("a"), "https://example.com/a", true, false);
         host.context_mut(APPLET, "a").expect("context").navigating_since = Some(500);
         assert_eq!(navigate(&mut host, "https://example.com/post/1"), Some(false));
+    }
+
+    #[test]
+    fn a_page_routed_to_the_url_it_is_on_does_not_count_as_loading() {
+        let mut host = bound_host();
+        host.end_load(&view("a"));
+        assert_eq!(navigate(&mut host, "https://example.com/a"), Some(true));
+        assert_eq!(host.context_mut(APPLET, "a").expect("context").loading_until_ms, 0);
+        assert_eq!(navigate(&mut host, "https://example.com/post/1"), Some(true));
+        assert!(host.context_mut(APPLET, "a").expect("context").loading_until_ms > 0);
     }
 
     #[test]
