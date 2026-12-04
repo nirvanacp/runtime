@@ -932,7 +932,8 @@ impl Host {
             _ => self.documents.next_generation(&view),
         };
         if debug_log::on(&view.applet_id) {
-            let data = json!({ "id": id, "url": debug_log::origin_path(&reported.url), "sameDocument": same_document, "reload": reload });
+            let (origin, path) = debug_log::origin_and_path(&view.applet_id, &reported.url);
+            let data = json!({ "id": id, "origin": origin, "path": path, "sameDocument": same_document, "reload": reload });
             debug_log::host(&view.applet_id, "context.navigated", data);
         }
         self.foreground_event(
