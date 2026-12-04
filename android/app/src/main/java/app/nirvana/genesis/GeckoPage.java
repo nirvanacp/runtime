@@ -38,8 +38,12 @@ import org.mozilla.geckoview.WebExtension;
 final class GeckoPage implements WebsitePage {
     /** How long a page that took a link click has to start moving before the URL loads anyway. */
     private static final long LINK_FALLBACK_MS = 1000;
-    /** How long past ROUTE_ANSWER_MS the history step waits for the bridge's answer before it ends on its own. */
-    private static final long ROUTE_LATE_MS = 600;
+    /**
+     * How long past ROUTE_ANSWER_MS the history step waits for the bridge's answer before it ends on
+     * its own. Only for an answer that never comes: a busy page answers late, and the bridge's
+     * answer, measured in the page's own time, decides whether the step worked.
+     */
+    private static final long ROUTE_LATE_MS = 5000;
     /** Android killing a page's content process this many times within KILL_WINDOW_MS ends it as a crash does. */
     private static final int KILLS = 3;
     private static final long KILL_WINDOW_MS = 60_000;
@@ -83,6 +87,8 @@ final class GeckoPage implements WebsitePage {
      */
     private int routing;
     private Consumer<JSONObject> routed;
+    /** Ends the waiting history step without the bridge's answer; null when none waits. */
+    private Runnable routeEnd;
     /** Counts documents started, so a `route` step can see that the site answered with a load of its own. */
     private int documents;
     private boolean canGoBack;
@@ -258,14 +264,16 @@ final class GeckoPage implements WebsitePage {
     /**
      * A document the site started since `route` began (`docs`) is its answer, and no load follows.
      * The bridge's answer can also never come: the site loaded a document, or the content process
-     * or the port went away after the message was posted. A timer then ends the step on its own,
-     * and a load follows only when no document started; a `pushState` commit raised `moves`.
+     * or the port went away after the message was posted. The step then ends at once when the port
+     * disconnects or the process is killed, else after ROUTE_LATE_MS, and a load follows only when
+     * no document started; a `pushState` commit raised `moves`.
      */
     private void routeHistory(int id, String url, boolean replace, int docs) {
         long started = android.os.SystemClock.uptimeMillis();
         // A replacing step's commit stays on the current entry, as `replace` does.
         if (replace) expectedIndex = Math.max(0, history.index());
         routed = answer -> {
+            routeEnd = null;
             if (destroyed || id != routing) return;
             boolean answered = answer.optBoolean("answered") || documents != docs;
             WebsitePage.logRoute(page, "history", answered, started);
@@ -280,13 +288,29 @@ final class GeckoPage implements WebsitePage {
             routed.accept(new JSONObject());
             return;
         }
-        main.postDelayed(() -> {
-            if (destroyed || id != routing || routed == null) return;
-            routed = null;
-            boolean answered = documents != docs;
-            WebsitePage.logRoute(page, "history", answered, started);
-            if (!answered) routeLoad(url, replace, moves != before);
-        }, ROUTE_ANSWER_MS + ROUTE_LATE_MS);
+        Runnable end = new Runnable() {
+            @Override public void run() {
+                if (routeEnd != this) return;
+                routeEnd = null;
+                if (destroyed || id != routing || routed == null) return;
+                routed = null;
+                boolean answered = documents != docs;
+                WebsitePage.logRoute(page, "history", answered, started);
+                if (!answered) routeLoad(url, replace, moves != before);
+            }
+        };
+        routeEnd = end;
+        main.postDelayed(end, ROUTE_ANSWER_MS + ROUTE_LATE_MS);
+    }
+
+    /**
+     * The bridge can no longer answer the waiting history step: its port disconnected or the
+     * content process was killed. The step ends once the main thread's pending callbacks ran, so
+     * a document start GeckoView already queued still counts as the site's answer.
+     */
+    private void routeGone() {
+        Runnable end = routeEnd;
+        if (end != null) main.post(end);
     }
 
     /** The last step of `route`: a load that replaces the entry the history step made, if it made one. */
@@ -375,7 +399,7 @@ final class GeckoPage implements WebsitePage {
         port = null;
         bound = false;
         following = null;
-        routed = null;
+        routeGone();
         closeDialog();
         if (page.opener != null || page.isRevealed() || !"resting".equals(level)) main.post(this::revive);
     }
@@ -480,7 +504,9 @@ final class GeckoPage implements WebsitePage {
                 }
 
                 @Override public void onDisconnect(WebExtension.Port from) {
-                    if (from == port) port = null;
+                    if (from != port) return;
+                    port = null;
+                    routeGone();
                 }
             });
         }
