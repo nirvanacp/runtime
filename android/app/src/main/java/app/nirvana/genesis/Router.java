@@ -215,7 +215,7 @@ final class Router {
                 for (Shell shell : windows()) shell.refreshPages();
                 break;
             case "startAppletWindow": start(appletIntent(runtime.app, command.getString("appletId"))); break;
-            case "trimCaches": AppletIcons.trimMemory(); GeckoEngine.closePrimer(); break;
+            case "trimCaches": trimCaches(); break;
             case "openManager": start(new Intent(runtime.app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); break;
             case "postNotification":
                 runtime.notifications.post(command.getString("appletId"), command.getString("id"), command.getString("title"),
@@ -224,6 +224,17 @@ final class Router {
             case "closeAppletWindow": closeAppletWindow(command.getString("appletId")); break;
             default: throw new IllegalArgumentException("Unknown command " + type);
         }
+    }
+
+    /**
+     * Drops what the shell can rebuild: the decoded icons, the GeckoView primer and WebView's
+     * in-memory resource cache, which every WebView of the app shares, so one live page clears
+     * it. GeckoView answers Android's memory callbacks itself.
+     */
+    private void trimCaches() {
+        AppletIcons.trimMemory();
+        GeckoEngine.closePrimer();
+        for (Shell shell : windows()) if (shell.trimWebCache()) return;
     }
 
     /** The manager shows its list; applet windows keep the entries for their menu and info pages. */

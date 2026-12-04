@@ -1887,6 +1887,15 @@ final class Shell implements Views.Listener, Ui.Actions {
     /** Rebuilds the open settings pages after something they show changed outside this window. */
     void refreshPages() { if (!destroyed) ui.pages.refresh(); }
 
+    /** Clears WebView's in-memory cache through one of this window's WebView pages; false when it has none. */
+    boolean trimWebCache() {
+        if (destroyed) return false;
+        for (Views.Page page : pages.values()) {
+            if (page.tab instanceof WebViewPage) { ((WebViewPage) page.tab).web.clearCache(false); return true; }
+        }
+        return false;
+    }
+
     // -----------------------------------------------------------------------------------------
     // Hide in recent apps
 
