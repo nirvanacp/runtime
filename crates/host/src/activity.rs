@@ -567,4 +567,19 @@ pub(crate) mod tests {
         host.refresh_activity(5_000);
         assert_eq!(resyncs(&host.out), 1);
     }
+
+    #[test]
+    fn a_watch_with_a_call_in_flight_is_not_read_again_on_wake() {
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 0);
+        host.documents.bind(&view("a"), "https://example.com/a", true, false);
+        host.watch_subscribe(APPLET, "a".into(), "home".into(), json!({ "list": "rows" }), None, false, 0).expect("subscribe");
+        assert_eq!(host.session(APPLET).expect("session").calls.len(), 1, "the open is in flight");
+        let resyncs = |out: &[ShellCommand]| out.iter().filter(|c| serde_json::to_string(c).is_ok_and(|s| s.contains("watch.resync"))).count();
+        let context = host.context_mut(APPLET, "a").expect("context");
+        (context.level, context.loading_until_ms, context.awake_until_ms) = (Some(ActivityLevel::Resting), 0, 10_000);
+        host.out.clear();
+        host.refresh_activity(5_000);
+        assert_eq!(resyncs(&host.out), 0);
+    }
 }

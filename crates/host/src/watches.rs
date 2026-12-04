@@ -255,10 +255,12 @@ impl Host {
         }
     }
 
-    /// Asks the context's document for a fresh snapshot of every watch open in it.
+    /// Asks the context's document for a fresh snapshot of every watch open in it, except one that
+    /// has a call in flight: its answer, or the snapshot an open brings, is still to come.
     pub(crate) fn resync_open_watches(&mut self, applet_id: &str, context: &str, now: u64) {
         let Some(session) = self.session(applet_id) else { return };
-        let ids: Vec<String> = session.subscriptions.keys().filter(|(c, _)| c == context).map(|(_, id)| id.clone()).collect();
+        let in_flight = |id: &str| session.calls.values().any(|c| c.context_id == context && c.watch.as_ref().is_some_and(|w| w.id == id));
+        let ids: Vec<String> = session.subscriptions.keys().filter(|(c, id)| c == context && !in_flight(id)).map(|(_, id)| id.clone()).collect();
         for id in ids {
             self.resync_watch(applet_id, context, &id, now);
         }
