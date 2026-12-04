@@ -156,8 +156,10 @@ final class WebViewPage implements WebsitePage {
     private String lastUrl;
     /** Counts navigation starts and commits, so a fallback can see whether anything moved. */
     private int moves;
-    /** The id of the latest `route`; a step of an earlier one, or one a later load overtook, stops. */
+    /** The id of the latest `route`; a step of an earlier one, or one a later load, move or reload overtook, stops. */
     private int routing;
+    /** Counts documents started, so a `route` step can see that the site answered with a load of its own. */
+    private int documents;
     private boolean destroyed;
     /** The level last applied; a new page is awake. */
     private String level = "awake";
@@ -263,30 +265,35 @@ final class WebViewPage implements WebsitePage {
     /** Each step waits ROUTE_ANSWER_MS from its script's callback, as followLink and go() count. */
     @Override public void route(String url, boolean replace) {
         int id = ++routing;
-        if (replace) { routeHistory(id, url, true); return; }
+        int docs = documents;
+        if (replace) { routeHistory(id, url, true, docs); return; }
         int before = moves;
         long started = android.os.SystemClock.uptimeMillis();
         web.evaluateJavascript(FOLLOW_LINK + "(" + JSONObject.quote(url) + ")", result -> {
             if (destroyed || id != routing) return;
             if (!"true".equals(result)) {
                 WebsitePage.logRoute(page, "link", false, started);
-                routeHistory(id, url, false);
+                routeHistory(id, url, false, docs);
                 return;
             }
             web.postDelayed(() -> {
                 if (destroyed || id != routing) return;
                 boolean moved = moves != before;
                 WebsitePage.logRoute(page, "link", moved, started);
-                if (!moved) routeHistory(id, url, false);
+                if (!moved) routeHistory(id, url, false, docs);
             }, ROUTE_ANSWER_MS);
         });
     }
 
-    private void routeHistory(int id, String url, boolean replace) {
+    /**
+     * A document the site started since `route` began (`docs`) is its answer: the check would run in
+     * that document, or in the old one mid-unload, and a fallback load would land on top of it.
+     */
+    private void routeHistory(int id, String url, boolean replace, int docs) {
         long started = android.os.SystemClock.uptimeMillis();
         web.evaluateJavascript(ROUTE + "(" + JSONObject.quote(url) + ", " + replace + ")", result -> {
             if (destroyed || id != routing) return;
-            if ("2".equals(result)) { WebsitePage.logRoute(page, "history", true, started); return; }
+            if ("2".equals(result) || documents != docs) { WebsitePage.logRoute(page, "history", true, started); return; }
             if (!"1".equals(result)) {
                 WebsitePage.logRoute(page, "history", false, started);
                 routeLoad(url, replace, "3".equals(result));
@@ -296,7 +303,7 @@ final class WebViewPage implements WebsitePage {
                 if (destroyed || id != routing) return;
                 web.evaluateJavascript(ROUTE_ANSWER, answer -> {
                     if (destroyed || id != routing) return;
-                    boolean answered = "true".equals(answer);
+                    boolean answered = "true".equals(answer) || documents != docs;
                     WebsitePage.logRoute(page, "history", answered, started);
                     if (!answered) routeLoad(url, replace, true);
                 });
@@ -319,6 +326,7 @@ final class WebViewPage implements WebsitePage {
      * page that cannot move.
      */
     @Override public void go(int delta, Runnable unmoved) {
+        routing++;
         int before = moves;
         web.evaluateJavascript("history.go(" + delta + ")", ran -> web.postDelayed(() -> {
             if (destroyed || moves != before) return;
@@ -327,7 +335,10 @@ final class WebViewPage implements WebsitePage {
         }, HISTORY_FALLBACK_MS));
     }
 
-    @Override public void reload() { web.reload(); }
+    @Override public void reload() {
+        routing++;
+        web.reload();
+    }
 
     @Override public History history() {
         WebBackForwardList list = web.copyBackForwardList();
@@ -338,7 +349,10 @@ final class WebViewPage implements WebsitePage {
 
     @Override public boolean canGoBack() { return web.canGoBack(); }
 
-    @Override public void goBack() { web.goBack(); }
+    @Override public void goBack() {
+        routing++;
+        web.goBack();
+    }
 
     @SuppressLint("RequiresFeature") // MainActivity checks WEB_MESSAGE_LISTENER before creating any view.
     @Override public void post(String message) {
@@ -463,6 +477,7 @@ final class WebViewPage implements WebsitePage {
             if (!page.isContext()) return;
             startedSinceCommit = true;
             moves++;
+            documents++;
             listener.documentStarted(page, url);
         }
 

@@ -40,7 +40,9 @@ interface WebsitePage {
      * The steps: the page's own link to the URL (push only), which answers when it moves within
      * ROUTE_ANSWER_MS; then `history.pushState` (or `replaceState`) and a `popstate` event, which
      * answers when a node is added or removed under `<html>` within ROUTE_ANSWER_MS; then the load.
-     * A later `route`, `load`, `replace` or `followLink` cancels the steps still waiting.
+     * A later `route`, `load`, `replace`, `followLink`, `go`, `goBack` or `reload` cancels the steps
+     * still waiting, so Back or Reload during the steps is never undone by their fallback load. A
+     * document the site starts on its own during the steps counts as its answer.
      */
     void route(String url, boolean replace);
 

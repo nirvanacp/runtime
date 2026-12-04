@@ -38,6 +38,8 @@ import org.mozilla.geckoview.WebExtension;
 final class GeckoPage implements WebsitePage {
     /** How long a page that took a link click has to start moving before the URL loads anyway. */
     private static final long LINK_FALLBACK_MS = 1000;
+    /** How long past ROUTE_ANSWER_MS the history step waits for the bridge's answer before it ends on its own. */
+    private static final long ROUTE_LATE_MS = 600;
     /** Android killing a page's content process this many times within KILL_WINDOW_MS ends it as a crash does. */
     private static final int KILLS = 3;
     private static final long KILL_WINDOW_MS = 60_000;
@@ -75,9 +77,14 @@ final class GeckoPage implements WebsitePage {
     /** The id of the latest followLink request, and what to do with the page's answer to it. */
     private int followed;
     private Consumer<Boolean> following;
-    /** The id of the latest `route`, and what to do with the page's answer to its history step. */
+    /**
+     * The id of the latest `route`, and what to do with the page's answer to its history step. A
+     * later load, move or reload raises the id, so the steps still waiting stop.
+     */
     private int routing;
     private Consumer<JSONObject> routed;
+    /** Counts documents started, so a `route` step can see that the site answered with a load of its own. */
+    private int documents;
     private boolean canGoBack;
     private boolean destroyed;
     /** The website's own dialog (alert, confirm, prompt) on screen; null when none. */
@@ -194,7 +201,8 @@ final class GeckoPage implements WebsitePage {
      */
     @Override public void route(String url, boolean replace) {
         int id = ++routing;
-        if (replace || port == null) { routeHistory(id, url, replace); return; }
+        int docs = documents;
+        if (replace || port == null) { routeHistory(id, url, replace, docs); return; }
         int link = ++followed;
         int before = moves;
         long started = android.os.SystemClock.uptimeMillis();
@@ -202,35 +210,50 @@ final class GeckoPage implements WebsitePage {
             if (destroyed || id != routing) return;
             if (!taken) {
                 WebsitePage.logRoute(page, "link", false, started);
-                routeHistory(id, url, false);
+                routeHistory(id, url, false, docs);
                 return;
             }
             main.postDelayed(() -> {
                 if (destroyed || id != routing) return;
                 boolean moved = moves != before;
                 WebsitePage.logRoute(page, "link", moved, started);
-                if (!moved) routeHistory(id, url, false);
+                if (!moved) routeHistory(id, url, false, docs);
             }, ROUTE_ANSWER_MS);
         };
         try { port.postMessage(new JSONObject().put("type", "followLink").put("id", link).put("url", url)); }
-        catch (JSONException error) { following = null; routeHistory(id, url, false); }
+        catch (JSONException error) { following = null; routeHistory(id, url, false, docs); }
     }
 
-    private void routeHistory(int id, String url, boolean replace) {
+    /**
+     * A document the site started since `route` began (`docs`) is its answer, and no load follows.
+     * The bridge's answer can also never come: the site loaded a document, or the content process
+     * or the port went away after the message was posted. A timer then ends the step on its own,
+     * and a load follows only when no document started; a `pushState` commit raised `moves`.
+     */
+    private void routeHistory(int id, String url, boolean replace, int docs) {
         long started = android.os.SystemClock.uptimeMillis();
         routed = answer -> {
             if (destroyed || id != routing) return;
-            boolean answered = answer.optBoolean("answered");
+            boolean answered = answer.optBoolean("answered") || documents != docs;
             WebsitePage.logRoute(page, "history", answered, started);
             if (!answered) routeLoad(url, replace, answer.optBoolean("pushed"));
         };
         if (port == null) { routed.accept(new JSONObject()); return; }
+        int before = moves;
         try {
             port.postMessage(new JSONObject().put("type", "route").put("id", id).put("url", url).put("replace", replace)
                 .put("waitMs", ROUTE_ANSWER_MS));
         } catch (JSONException error) {
             routed.accept(new JSONObject());
+            return;
         }
+        main.postDelayed(() -> {
+            if (destroyed || id != routing || routed == null) return;
+            routed = null;
+            boolean answered = documents != docs;
+            WebsitePage.logRoute(page, "history", answered, started);
+            if (!answered) routeLoad(url, replace, moves != before);
+        }, ROUTE_ANSWER_MS + ROUTE_LATE_MS);
     }
 
     /** The last step of `route`: a load that replaces the entry the history step made, if it made one. */
@@ -243,6 +266,7 @@ final class GeckoPage implements WebsitePage {
 
     /** GeckoView moves to the exact entry; there is no entry skipping to work around, as in WebView. */
     @Override public void go(int delta, Runnable unmoved) {
+        routing++;
         int target = history.index() + delta;
         if (history.index() < 0 || target < 0 || target >= history.size()) { main.post(unmoved); return; }
         revive();
@@ -252,6 +276,7 @@ final class GeckoPage implements WebsitePage {
 
     /** A killed session's restore is its reload. */
     @Override public void reload() {
+        routing++;
         if (killed) revive();
         else session.reload();
     }
@@ -261,6 +286,7 @@ final class GeckoPage implements WebsitePage {
     @Override public boolean canGoBack() { return canGoBack; }
 
     @Override public void goBack() {
+        routing++;
         revive();
         if (history.index() > 0) expectedIndex = history.index() - 1;
         session.goBack();
@@ -316,6 +342,7 @@ final class GeckoPage implements WebsitePage {
         port = null;
         bound = false;
         following = null;
+        routed = null;
         closeDialog();
         if (page.opener != null || page.isRevealed() || !"resting".equals(level)) main.post(this::revive);
     }
@@ -530,6 +557,7 @@ final class GeckoPage implements WebsitePage {
             startedSinceCommit = true;
             startReported = false;
             moves++;
+            documents++;
         }
 
         /** A load that ended without a commit, such as a download, leaves the next commit in the same document. */
