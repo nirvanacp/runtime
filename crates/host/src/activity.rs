@@ -324,6 +324,41 @@ pub(crate) mod tests {
         assert_eq!(created(&host.out), ["b", "c"]);
     }
 
+    /// After a trim at `level`: whether the shell dropped its caches, and the applets still live.
+    /// `one` is resumed, or suspended first when `resumed` is false; `two` and `three` were suspended
+    /// later, `three` last.
+    fn after_trim(level: u32, resumed: bool) -> (bool, Vec<String>) {
+        let mut host = Host::default();
+        for (id, suspended_at) in [("one", (!resumed).then_some(500)), ("two", Some(1_000)), ("three", Some(2_000))] {
+            let mut session = Session::new(id.into(), 1, false);
+            session.suspended_at_ms = suspended_at;
+            host.contexts.sessions.insert(id.into(), session);
+        }
+        if resumed {
+            host.contexts.resumed_window = Some("one".into());
+        }
+        let commands = host.dispatch(ShellEvent::TrimMemory { level }).expect("dispatch");
+        let trimmed = commands.iter().any(|c| matches!(c, ShellCommand::TrimCaches));
+        let mut live: Vec<String> = host.contexts.sessions.keys().cloned().collect();
+        live.sort();
+        (trimmed, live)
+    }
+
+    #[test]
+    fn memory_is_freed_in_steps_by_level() {
+        let all = || vec!["one".to_string(), "three".into(), "two".into()];
+        for level in [5, 20] {
+            assert_eq!(after_trim(level, true), (false, all()), "level {level} does nothing");
+        }
+        for level in [10, 15, 40] {
+            assert_eq!(after_trim(level, true), (true, all()), "level {level} only trims caches");
+        }
+        assert_eq!(after_trim(60, true), (true, vec!["one".into()]), "the resumed applet is the last used");
+        assert_eq!(after_trim(60, false), (true, vec!["three".into()]), "the applet suspended last stays");
+        assert_eq!(after_trim(80, true), (true, vec!["one".into()]), "a resumed applet never retires");
+        assert_eq!(after_trim(80, false), (true, vec![]), "the last used retires too");
+    }
+
     #[test]
     fn a_page_that_wakes_from_rest_reads_its_open_watches_again() {
         let mut host = live_host();

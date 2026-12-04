@@ -579,6 +579,8 @@ pub enum ShellCommand {
     CloseAppletWindow { applet_id: String },
     /// Brings the manager window (the Genesis list) forward.
     OpenManager,
+    /// The shell drops what it can rebuild: decoded applet icons, each engine's in-memory page caches.
+    TrimCaches,
     /// An HTTPS GET for the host. The shell follows redirects only to `hosts`, which must also be
     /// in its own `FETCH_HOSTS`. With `to_file`, the body is written to that path (through
     /// `<to_file>.part`) and refused beyond `max_bytes`.

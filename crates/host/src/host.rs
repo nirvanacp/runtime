@@ -24,13 +24,15 @@ const SUSPEND_RETIRE_MS: u64 = 600_000;
 const REVEALED_RETIRE_MS: u64 = 600_000;
 /// At most this many applets stay live. Starting another retires the one suspended longest.
 const LIVE_APPLETS_MAX: usize = 3;
-/// `ComponentCallbacks2.TRIM_MEMORY_MODERATE`: the process is in the middle of the background
-/// list, so the system kills it soon. Some phones send `TRIM_MEMORY_BACKGROUND` (40) within a second
-/// of every app switch; retiring then would restart the applet on every return, so suspended
-/// applets wait for `SUSPEND_RETIRE_MS` at that level. Android 14 and later send apps only
-/// `TRIM_MEMORY_UI_HIDDEN` (20) and `TRIM_MEMORY_BACKGROUND`, so there `SUSPEND_RETIRE_MS` alone
-/// retires suspended applets.
+/// `ComponentCallbacks2` levels. Memory pressure frees in steps, as `trim_memory` says. Some phones
+/// send `TRIM_MEMORY_BACKGROUND` (40) within a second of every app switch; discarding or retiring
+/// then would cost every return, so that level only trims caches. Android 14 and later send apps
+/// only `TRIM_MEMORY_UI_HIDDEN` (20) and `TRIM_MEMORY_BACKGROUND`, so there `SUSPEND_RETIRE_MS`
+/// alone retires suspended applets.
+const TRIM_MEMORY_RUNNING_LOW: u32 = 10;
+const TRIM_MEMORY_UI_HIDDEN: u32 = 20;
 const TRIM_MEMORY_MODERATE: u32 = 60;
+const TRIM_MEMORY_COMPLETE: u32 = 80;
 
 #[derive(Default)]
 pub struct Host {
@@ -671,16 +673,35 @@ impl Host {
         if session.revealed.is_some() { REVEALED_RETIRE_MS } else { SUSPEND_RETIRE_MS }
     }
 
-    /// Under memory pressure in the background, every applet whose window is not resumed retires
-    /// to its resume target, freeing its WebViews and its running servelets.
-    fn trim_memory(&mut self, level: u32) {
-        if level < TRIM_MEMORY_MODERATE {
+    /// Frees memory in steps, each from a level up: (1) the shell drops its caches at every level
+    /// from `RUNNING_LOW` but `UI_HIDDEN`; (2) from `MODERATE`, every suspended applet but the last
+    /// used retires to its resume target; (3) at `COMPLETE` the last used one does too, if it is
+    /// suspended. The last used applet is the resumed one, else the one suspended last. A resumed
+    /// applet never retires.
+    pub(crate) fn trim_memory(&mut self, level: u32) {
+        if level < TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN {
             return;
         }
-        let suspended: Vec<String> =
-            self.contexts.sessions.values().filter(|s| s.suspended_at_ms.is_some()).map(|s| s.applet_id.clone()).collect();
-        for applet_id in suspended {
-            self.retire_for_resume(&applet_id);
+        let live: Vec<String> = self.contexts.sessions.keys().cloned().collect();
+        self.out.push(ShellCommand::TrimCaches);
+        let discarded = 0;
+        let mut retired = 0;
+        if level >= TRIM_MEMORY_MODERATE {
+            let sessions = &self.contexts.sessions;
+            let resumed = self.contexts.resumed_window.clone().filter(|id| sessions.get(id).is_some_and(|s| s.suspended_at_ms.is_none()));
+            let suspended = || sessions.values().filter(|s| s.suspended_at_ms.is_some());
+            let last_used = resumed.or_else(|| suspended().max_by_key(|s| s.suspended_at_ms).map(|s| s.applet_id.clone()));
+            let retiring: Vec<String> = suspended()
+                .filter(|s| level >= TRIM_MEMORY_COMPLETE || last_used.as_deref() != Some(s.applet_id.as_str()))
+                .map(|s| s.applet_id.clone())
+                .collect();
+            for applet_id in retiring {
+                self.retire_for_resume(&applet_id);
+                retired += 1;
+            }
+        }
+        for applet_id in live.iter().filter(|id| debug_log::on(id)) {
+            debug_log::host(applet_id, "memory.trim", json!({ "level": level, "discarded": discarded, "retired": retired }));
         }
     }
 
