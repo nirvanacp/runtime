@@ -91,6 +91,11 @@ final class GeckoPage implements WebsitePage {
     private android.app.Dialog dialog;
     /** The session's last saved state, which a session whose content process Android killed is restored from. */
     private GeckoSession.SessionState saved;
+    /**
+     * Actions waiting for the page `restore` opened from saved state, until its history list
+     * arrives after the commit; null when none waits.
+     */
+    private List<Runnable> restoring;
     /** Android killed the content process; the session restores when the page is next needed. */
     private boolean killed;
     /** When Android killed this page's content process recently, oldest first. */
@@ -176,8 +181,23 @@ final class GeckoPage implements WebsitePage {
 
     @Override public void restore(Object state, String url) {
         routing++;
-        if (state instanceof GeckoSession.SessionState) whenReady(() -> session.restoreState((GeckoSession.SessionState) state));
-        else whenReady(() -> session.loadUri(url));
+        if (!(state instanceof GeckoSession.SessionState)) { whenReady(() -> session.loadUri(url)); return; }
+        restoring = new ArrayList<>();
+        main.postDelayed(this::restored, RESTORE_WAIT_MS);
+        whenReady(() -> session.restoreState((GeckoSession.SessionState) state));
+    }
+
+    @Override public void afterRestore(Runnable action) {
+        if (restoring != null) restoring.add(action);
+        else if (!destroyed) action.run();
+    }
+
+    /** The restored page's history arrived, or it waited long enough: the actions sent meanwhile run in order. */
+    private void restored() {
+        List<Runnable> actions = restoring;
+        restoring = null;
+        if (actions == null || destroyed) return;
+        for (Runnable action : actions) action.run();
     }
 
     @Override public void replace(String url) {
@@ -386,6 +406,7 @@ final class GeckoPage implements WebsitePage {
 
     @Override public void destroy() {
         destroyed = true;
+        restoring = null;
         main.removeCallbacksAndMessages(null);
         port = null;
         closeDialog();
@@ -589,6 +610,7 @@ final class GeckoPage implements WebsitePage {
             for (HistoryItem item : list) urls.add(item.getUri());
             boolean moved = list.getCurrentIndex() != history.index() || urls.size() != history.size();
             history = new History(list.getCurrentIndex(), urls.size(), urls);
+            if (restoring != null) main.post(GeckoPage.this::restored);
             if (!moved) return;
             Views.Committed corrected = new Views.Committed();
             corrected.url = url;

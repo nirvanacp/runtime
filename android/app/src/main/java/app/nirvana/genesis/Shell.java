@@ -353,9 +353,11 @@ final class Shell implements Views.Listener, Ui.Actions {
     void loadUrl(JSONObject ref, String url, String mode, boolean sameDocument) {
         Views.Page page = pages.get(key(ref));
         if (page == null) return;
-        if (sameDocument) page.tab.route(url, "replace".equals(mode));
-        else if ("replace".equals(mode)) page.tab.replace(url);
-        else page.tab.followLink(url);
+        page.tab.afterRestore(() -> {
+            if (sameDocument) page.tab.route(url, "replace".equals(mode));
+            else if ("replace".equals(mode)) page.tab.replace(url);
+            else page.tab.followLink(url);
+        });
     }
 
     /**
@@ -365,10 +367,10 @@ final class Shell implements Views.Listener, Ui.Actions {
     void historyGo(JSONObject ref, int delta) {
         Views.Page page = pages.get(key(ref));
         if (page == null) return;
-        page.tab.go(delta, () -> {
+        page.tab.afterRestore(() -> page.tab.go(delta, () -> {
             try { owner.send(Bridge.event("historyUnmoved").put("view", page.ref)); }
             catch (JSONException ignored) { /* Unreachable for these values. */ }
-        });
+        }));
     }
 
     void reload(JSONObject ref) {

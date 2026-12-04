@@ -26,6 +26,17 @@ interface WebsitePage {
     /** Opens a new page at `state` from `saveState`, keeping its history, or loads `url` when the state does not apply. */
     void restore(Object state, String url);
 
+    /** How long a load or history move waits at most for a page `restore` opened from saved state. */
+    long RESTORE_WAIT_MS = 5000;
+
+    /**
+     * Runs `action` once the page `restore` opened from saved state has committed, so a load or
+     * history move sent right after the restore does not run in the empty first document or
+     * against a history not known yet. Runs at once when no restore waits, after RESTORE_WAIT_MS
+     * at most, and never once the page is destroyed.
+     */
+    void afterRestore(Runnable action);
+
     /** Swaps the current history entry for `url`, falling back to a load when the page can't. */
     void replace(String url);
 

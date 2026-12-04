@@ -163,6 +163,8 @@ final class WebViewPage implements WebsitePage {
     /** Counts documents started, so a `route` step can see that the site answered with a load of its own. */
     private int documents;
     private boolean destroyed;
+    /** Actions waiting for the page `restore` opened from saved state to commit; null when none waits. */
+    private java.util.List<Runnable> restoring;
     /** The level last applied; a new page is awake. */
     private String level = "awake";
     /** The page skips images while covered. */
@@ -247,7 +249,22 @@ final class WebViewPage implements WebsitePage {
 
     @Override public void restore(Object state, String url) {
         routing++;
-        if (!(state instanceof Bundle) || web.restoreState((Bundle) state) == null) web.loadUrl(url);
+        if (!(state instanceof Bundle) || web.restoreState((Bundle) state) == null) { web.loadUrl(url); return; }
+        restoring = new java.util.ArrayList<>();
+        web.postDelayed(this::restored, RESTORE_WAIT_MS);
+    }
+
+    @Override public void afterRestore(Runnable action) {
+        if (restoring != null) restoring.add(action);
+        else if (!destroyed) action.run();
+    }
+
+    /** The restored page committed, or waited long enough: the actions sent meanwhile run in order. */
+    private void restored() {
+        java.util.List<Runnable> actions = restoring;
+        restoring = null;
+        if (actions == null || destroyed) return;
+        for (Runnable action : actions) action.run();
     }
 
     @Override public void replace(String url) {
@@ -412,6 +429,7 @@ final class WebViewPage implements WebsitePage {
 
     @Override public void destroy() {
         destroyed = true;
+        restoring = null;
         if (script != null) script.remove();
         reply = null;
         web.stopLoading();
@@ -501,6 +519,7 @@ final class WebViewPage implements WebsitePage {
             if (!page.isContext()) return;
             moves++;
             listener.contextNavigated(page, committed());
+            if (restoring != null) web.post(WebViewPage.this::restored);
         }
 
         /** A hidden page can't ask; its server's error page shows, and Reload asks once it is shown. */
