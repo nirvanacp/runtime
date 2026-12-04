@@ -921,4 +921,21 @@ mod tests {
         assert_eq!(navigate(&mut host, "https://example.com/post/1"), None);
         assert_eq!(crate::activity::tests::created(&host.out), ["a"]);
     }
+
+    #[test]
+    fn a_window_the_page_opens_on_its_own_origin_loads_as_a_new_document() {
+        let mut host = bound_host();
+        let commands = host.dispatch(ShellEvent::WindowRequested { view: view("a"), url: "https://example.com/post/2".into() }).expect("dispatch");
+        let same_document = commands.iter().find_map(|c| match c {
+            ShellCommand::LoadUrl { same_document, .. } => Some(*same_document),
+            _ => None,
+        });
+        assert_eq!(same_document, Some(false));
+    }
+
+    #[test]
+    fn pages_learn_that_this_genesis_routes_inside_the_page() {
+        let limits = serde_json::to_value(Limits::default()).expect("limits");
+        assert_eq!(limits["inPageNavigation"], json!(true));
+    }
 }

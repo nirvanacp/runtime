@@ -236,7 +236,9 @@ pub(crate) mod tests {
 
     pub const APPLET: &str = "test-applet";
 
-    /// A host with a live applet whose contexts `a`, `b` and `c` have no views yet.
+    /// A host with a live applet whose contexts `a`, `b` and `c` have no views yet. The manifest
+    /// says `schemaVersion: 1` and is never validated: `install_in_memory` skips the checks an
+    /// installed bundle passes.
     pub fn live_host() -> Host {
         let manifest: Manifest = serde_json::from_value(json!({
             "schemaVersion": 1,
