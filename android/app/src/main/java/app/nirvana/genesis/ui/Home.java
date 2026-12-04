@@ -206,6 +206,7 @@ public final class Home {
         return grid;
     }
 
+    @android.annotation.SuppressLint("ClickableViewAccessibility") // The touch listener only watches; the click still opens.
     private View cell(JSONObject entry) {
         Tokens t = ui.tokens;
         String id = entry.optString("appletId"), name = entry.optString("name");
@@ -233,6 +234,11 @@ public final class Home {
         cell.setContentDescription(description);
         cell.setClickable(true);
         cell.setOnClickListener(v -> ui.actions.openApplet(id));
+        // The press starts the applet's engine, posted so the touch is handled first; the click still opens it.
+        cell.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) v.post(() -> ui.actions.warmEngine(id));
+            return false;
+        });
         cell.setOnLongClickListener(v -> {
             options(id);
             return true;

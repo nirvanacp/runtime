@@ -31,6 +31,8 @@ public final class Ui {
     /** User decisions the shell turns into host events or local work. */
     public interface Actions {
         void openApplet(String appletId);
+        /** The user pressed the applet's icon: its website engine may start before the window opens. */
+        void warmEngine(String appletId);
         void addFromRepository(String input);
         /** Asks for a website link and opens it in the applet that uses that site. */
         void openLink();

@@ -73,6 +73,16 @@ final class GeckoEngine {
         });
     }
 
+    /** Starts the runtime and installs the bridge extension if neither exists. Main thread. Idempotent. */
+    static void warm(Context context) {
+        if (runtime != null) return;
+        runtime(context);
+        extension(context, e -> {}, () -> {});
+    }
+
+    /** Whether the runtime exists in this process. */
+    static boolean started() { return runtime != null; }
+
     /** The system changed its font size or dark theme; a runtime that has not started has nothing to update. */
     static void configurationChanged(android.content.res.Configuration configuration) {
         if (runtime != null) runtime.configurationChanged(configuration);

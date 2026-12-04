@@ -1600,6 +1600,29 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     @Override public String engine(String appletId) { return engine(state, appletId); }
 
+    /** Whether the applet's websites run in GeckoView, or, with a null id, any installed applet's do. */
+    static boolean usesGecko(android.content.Context context, String appletId) {
+        android.content.SharedPreferences state = state(context);
+        if (appletId != null) return GeckoEngine.ID.equals(engine(state, appletId));
+        for (java.util.Map.Entry<String, ?> entry : state.getAll().entrySet()) {
+            if (entry.getKey().startsWith("engine:") && GeckoEngine.ID.equals(entry.getValue())) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Starts GeckoView ahead of an applet that will need it: `appletId`'s, or any installed applet's
+     * when null. `trigger` names the cause for the applet's debug log. Main thread, posted by the caller.
+     */
+    static void warmEngine(android.content.Context context, String appletId, String trigger) {
+        if (GeckoEngine.started() || !usesGecko(context, appletId)) return;
+        long start = SystemClock.uptimeMillis();
+        GeckoEngine.warm(context);
+        if (appletId != null && DebugLog.any) DebugLog.log(appletId, "engine.warm", "trigger", trigger, "ms", SystemClock.uptimeMillis() - start);
+    }
+
+    @Override public void warmEngine(String appletId) { warmEngine(activity, appletId, "touch"); }
+
     /**
      * Moves the applet's websites to the other engine. Each engine keeps its own sign-ins, so the
      * applet starts signed out there and finds its old sign-ins again when it comes back. An open
