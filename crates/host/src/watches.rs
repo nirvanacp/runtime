@@ -255,6 +255,15 @@ impl Host {
         }
     }
 
+    /// Asks the context's document for a fresh snapshot of every watch open in it.
+    pub(crate) fn resync_open_watches(&mut self, applet_id: &str, context: &str, now: u64) {
+        let Some(session) = self.session(applet_id) else { return };
+        let ids: Vec<String> = session.subscriptions.keys().filter(|(c, _)| c == context).map(|(_, id)| id.clone()).collect();
+        for id in ids {
+            self.resync_watch(applet_id, context, &id, now);
+        }
+    }
+
     /// Asks the document the watch is open in for a fresh snapshot.
     fn resync_watch(&mut self, applet_id: &str, context: &str, id: &str, now: u64) {
         let Some(target) = self.context_view(applet_id, context) else { return };

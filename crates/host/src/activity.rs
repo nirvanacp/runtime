@@ -44,13 +44,15 @@ fn wanted_level(context: &ContextView, suspended: bool, busy: bool, now: u64) ->
 
 impl Host {
     /// Sends the shell each context's level when it changed, and wakes the host when the next
-    /// level can drop. Runs after every shell event. A raise goes before the event's other
+    /// level can drop. Runs after every shell event. A page that wakes from rest is asked for a
+    /// fresh snapshot of each watch open in it, since a resting page may have missed its changes. A raise goes before the event's other
     /// commands, so the page is awake when a call, a load or an input reaches it; a drop goes after.
     pub fn refresh_activity(&mut self, now: u64) {
         if self.activity_off {
             return; // Every view stays as the shell created it: awake.
         }
         let (mut raised, mut lowered) = (Vec::new(), Vec::new());
+        let mut woken = Vec::new();
         let mut next_drop: Option<u64> = None;
         for session in self.contexts.sessions.values_mut() {
             let suspended = session.suspended_at_ms.is_some();
@@ -77,6 +79,9 @@ impl Host {
                     let view = ViewRef { applet_id: session.applet_id.clone(), role: Role::Context(id.clone()) };
                     let command = ShellCommand::SetActivity { view, level: wanted };
                     if wanted > current { raised.push(command) } else { lowered.push(command) }
+                    if current == ActivityLevel::Resting {
+                        woken.push((session.applet_id.clone(), id.clone()));
+                    }
                 }
                 if !suspended {
                     let hold_end = context.hold.filter(|(level, _)| *level == ActivityLevel::Awake).map(|(_, until)| until);
@@ -88,6 +93,9 @@ impl Host {
         }
         self.out.splice(0..0, raised);
         self.out.extend(lowered);
+        for (applet_id, context) in woken {
+            self.resync_open_watches(&applet_id, &context, now);
+        }
         // One wake at a time: a wake already due before `at` runs this again and schedules the next.
         if let Some(at) = next_drop
             && !(now < self.activity_wake_ms && self.activity_wake_ms <= at)
@@ -312,5 +320,25 @@ pub(crate) mod tests {
         host.session_mut(APPLET).expect("session").suspended_at_ms = None;
         host.start_due_contexts(3_000);
         assert_eq!(created(&host.out), ["b", "c"]);
+    }
+
+    #[test]
+    fn a_page_that_wakes_from_rest_reads_its_open_watches_again() {
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 0);
+        host.documents.bind(&view("a"), "https://example.com/a", true, false);
+        host.watch_subscribe(APPLET, "a".into(), "home".into(), json!({ "list": "rows" }), None, false, 0).expect("subscribe");
+        host.session_mut(APPLET).expect("session").calls.clear();
+        let resyncs = |out: &[ShellCommand]| out.iter().filter(|c| serde_json::to_string(c).is_ok_and(|s| s.contains("watch.resync"))).count();
+        let context = host.context_mut(APPLET, "a").expect("context");
+        (context.level, context.loading_until_ms, context.awake_until_ms) = (Some(ActivityLevel::Running), 0, 10_000);
+        host.out.clear();
+        host.refresh_activity(5_000);
+        assert_eq!(resyncs(&host.out), 0, "a page that was not resting missed nothing");
+        let context = host.context_mut(APPLET, "a").expect("context");
+        context.level = Some(ActivityLevel::Resting);
+        host.out.clear();
+        host.refresh_activity(5_000);
+        assert_eq!(resyncs(&host.out), 1);
     }
 }
