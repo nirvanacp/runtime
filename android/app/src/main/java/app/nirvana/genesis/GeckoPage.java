@@ -118,7 +118,10 @@ final class GeckoPage implements WebsitePage {
         session.setPromptDelegate(new Prompts());
         session.setPermissionDelegate(new Permissions());
         view = new GeckoView(activity);
-        if (open) session.open(GeckoEngine.runtime(activity));
+        if (open) {
+            session.open(GeckoEngine.runtime(activity));
+            GeckoEngine.closePrimer();
+        }
         view.setSession(session);
         // GeckoView's page tree ignores the view's accessibility importance; only a shown page has one.
         session.getAccessibility().setView(null);

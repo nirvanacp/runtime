@@ -1614,13 +1614,17 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     /**
      * Starts GeckoView ahead of an applet that will need it: `appletId`'s, or any installed applet's
-     * when null. `trigger` names the cause for the applet's debug log. Main thread, posted by the caller.
+     * when null. `trigger` names the cause. Logs `engine.warm` with the time the start held the main
+     * thread, and `engine.ready` with the time until the bridge extension installed, to the applet's
+     * debug log, or to every log that is on when no applet is named. Main thread, posted by the caller.
      */
     static void warmEngine(android.content.Context context, String appletId, String trigger) {
         if (GeckoEngine.started() || !usesGecko(context, appletId)) return;
         long start = SystemClock.uptimeMillis();
-        GeckoEngine.warm(context);
-        if (appletId != null && DebugLog.any) DebugLog.log(appletId, "engine.warm", "trigger", trigger, "ms", SystemClock.uptimeMillis() - start);
+        GeckoEngine.warm(context, () -> {
+            if (DebugLog.any) DebugLog.logTo(appletId, "engine.ready", "trigger", trigger, "ms", SystemClock.uptimeMillis() - start);
+        });
+        if (DebugLog.any) DebugLog.logTo(appletId, "engine.warm", "trigger", trigger, "ms", SystemClock.uptimeMillis() - start);
     }
 
     @Override public void warmEngine(String appletId) { warmEngine(activity, appletId, "touch"); }

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoRuntimeSettings;
+import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.WebExtension;
 
 /**
@@ -26,6 +27,8 @@ final class GeckoEngine {
     /** Pages waiting for the extension, which installs once per process, with what each runs if it fails. */
     private static List<Consumer<WebExtension>> waiting;
     private static List<Runnable> failing;
+    /** A blank session `warm` opens so the content process starts before any page; the first page closes it. */
+    private static GeckoSession primer;
 
     private GeckoEngine() {}
 
@@ -73,11 +76,25 @@ final class GeckoEngine {
         });
     }
 
-    /** Starts the runtime and installs the bridge extension if neither exists. Main thread. Idempotent. */
-    static void warm(Context context) {
+    /**
+     * Starts the runtime, opens a blank session so the content process starts too, and installs the
+     * bridge extension, if the runtime does not exist yet. `ready` runs once the extension is
+     * installed, or not at all when the install fails. Main thread.
+     */
+    static void warm(Context context, Runnable ready) {
         if (runtime != null) return;
         runtime(context);
-        extension(context, e -> {}, () -> {});
+        primer = new GeckoSession();
+        primer.open(runtime);
+        primer.load(new GeckoSession.Loader().uri("about:blank"));
+        extension(context, e -> ready.run(), () -> {});
+    }
+
+    /** A page opened its own session, or memory runs low: the blank session closes. */
+    static void closePrimer() {
+        if (primer == null) return;
+        primer.close();
+        primer = null;
     }
 
     /** Whether the runtime exists in this process. */

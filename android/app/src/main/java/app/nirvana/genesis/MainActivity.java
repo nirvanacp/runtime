@@ -25,43 +25,17 @@ public final class MainActivity extends WindowActivity {
     /** The applet a shortcut or drawer entry asked for while offline; the manager opens it as Home does. */
     static final String EXTRA_OFFLINE = "offlineApplet";
 
-    /** The manager starts GeckoView once it has been resumed and untouched this long. */
-    private static final long IDLE_WARM_MS = 2000;
-    private final android.os.Handler idle = new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable idleWarm = () -> {
-        idleWaiting = false;
-        if (!isDestroyed()) Shell.warmEngine(this, null, "idle");
-    };
-    private boolean idleWaiting;
-
     @Override String window() { return null; }
-
-    @Override protected void onResume() {
-        super.onResume();
-        if (GeckoEngine.started()) return;
-        idleWaiting = true;
-        idle.postDelayed(idleWarm, IDLE_WARM_MS);
-    }
-
-    @Override protected void onPause() {
-        idleWaiting = false;
-        idle.removeCallbacks(idleWarm);
-        super.onPause();
-    }
-
-    /** A touch restarts the idle wait, so the start never lands on what the user is doing. */
-    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
-        if (idleWaiting) {
-            idle.removeCallbacks(idleWarm);
-            idle.postDelayed(idleWarm, IDLE_WARM_MS);
-        }
-        return super.dispatchTouchEvent(event);
-    }
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (!createWindow()) return;
         send(Bridge.event("managerAttached"));
+        // GeckoView starts after the manager's first frame, so the start never delays the list.
+        // A view's post waits for the window's first traversal, which draws its first frame.
+        getWindow().getDecorView().post(() -> runtime.main.post(() -> {
+            if (!isDestroyed()) Shell.warmEngine(this, null, "start");
+        }));
         // A recreated window, or one reopened from Recents, carries the intent it already handled.
         boolean handled = savedInstanceState != null || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
         if (!handled) runtime.main.post(() -> openedFile(getIntent()));
