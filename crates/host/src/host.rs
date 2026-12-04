@@ -34,6 +34,10 @@ const TRIM_MEMORY_RUNNING_CRITICAL: u32 = 15;
 const TRIM_MEMORY_UI_HIDDEN: u32 = 20;
 const TRIM_MEMORY_MODERATE: u32 = 60;
 const TRIM_MEMORY_COMPLETE: u32 = 80;
+/// At `TRIM_MEMORY_COMPLETE` the last used applet retires only once suspended this long. Some
+/// phones send that level whenever the app goes idle in the background, a second after a leave;
+/// retiring then would make every return a full start.
+const TRIM_COMPLETE_RETIRE_MS: u64 = 60_000;
 
 #[derive(Default)]
 pub struct Host {
@@ -376,6 +380,7 @@ impl Host {
         let Some(session) = self.session_mut(applet_id) else { return };
         session.suspended_at_ms = Some(now_ms());
         session.kept_logged = false;
+        session.trim_retire = false;
         let limit = Self::retire_limit(session);
         let resume = Self::resume_of(session);
         self.save_resume(applet_id, &resume);
@@ -652,8 +657,16 @@ impl Host {
     /// servelets until the applet releases the hold, the system asks for memory (`trim_memory`)
     /// or a fourth applet starts (`LIVE_APPLETS_MAX`). The debug log says so once per suspension,
     /// with `applet.kept`.
+    ///
+    /// One the system asked to retire at `TRIM_MEMORY_COMPLETE` retires after
+    /// `TRIM_COMPLETE_RETIRE_MS` suspended, as `trim_memory` says, hold or not.
     fn retire_if_long_suspended(&mut self, applet_id: &str) {
         let Some(session) = self.session_mut(applet_id) else { return };
+        let suspended_for = session.suspended_at_ms.map(|at| now_ms().saturating_sub(at));
+        if session.trim_retire && suspended_for.is_some_and(|ms| ms >= TRIM_COMPLETE_RETIRE_MS) {
+            self.retire_for_resume(applet_id);
+            return;
+        }
         let limit = Self::retire_limit(session);
         let Some(suspended_ms) = session.suspended_at_ms.map(|at| now_ms().saturating_sub(at)).filter(|ms| *ms >= limit) else {
             return;
@@ -678,8 +691,9 @@ impl Host {
     /// from `RUNNING_LOW` but `UI_HIDDEN`; (2) at `RUNNING_CRITICAL` and from `MODERATE`, every idle
     /// covered page is discarded; (3) from `MODERATE`, every suspended applet but the last used
     /// retires to its resume target; (4) at `COMPLETE` the last used one does too, if it is
-    /// suspended. The last used applet is the resumed one, else the one suspended last. A resumed
-    /// applet never retires.
+    /// suspended, once it has been suspended for `TRIM_COMPLETE_RETIRE_MS`: before that a wake
+    /// retires it then, if it is still suspended. The last used applet is the resumed one, else the
+    /// one suspended last. A resumed applet never retires.
     pub(crate) fn trim_memory(&mut self, level: u32) {
         if level < TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN {
             return;
@@ -696,13 +710,28 @@ impl Host {
             let resumed = self.contexts.resumed_window.clone().filter(|id| sessions.get(id).is_some_and(|s| s.suspended_at_ms.is_none()));
             let suspended = || sessions.values().filter(|s| s.suspended_at_ms.is_some());
             let last_used = resumed.or_else(|| suspended().max_by_key(|s| s.suspended_at_ms).map(|s| s.applet_id.clone()));
-            let retiring: Vec<String> = suspended()
-                .filter(|s| level >= TRIM_MEMORY_COMPLETE || last_used.as_deref() != Some(s.applet_id.as_str()))
-                .map(|s| s.applet_id.clone())
-                .collect();
+            let now = now_ms();
+            let mut later = None;
+            let mut retiring = Vec::new();
+            for session in suspended() {
+                let suspended_for = session.suspended_at_ms.map_or(0, |at| now.saturating_sub(at));
+                let last = last_used.as_deref() == Some(session.applet_id.as_str());
+                if !last || level >= TRIM_MEMORY_COMPLETE && suspended_for >= TRIM_COMPLETE_RETIRE_MS {
+                    retiring.push(session.applet_id.clone());
+                } else if level >= TRIM_MEMORY_COMPLETE {
+                    later = Some((session.applet_id.clone(), TRIM_COMPLETE_RETIRE_MS - suspended_for));
+                }
+            }
             for applet_id in retiring {
                 self.retire_for_resume(&applet_id);
                 retired += 1;
+            }
+            if let Some((applet_id, delay_ms)) = later
+                && let Some(session) = self.session_mut(&applet_id)
+            {
+                session.trim_retire = true;
+                // The shell's clock stops while no window is in front; this wake retires the applet on time.
+                self.out.push(ShellCommand::Wake { delay_ms });
             }
         }
         for applet_id in live.iter().filter(|id| debug_log::on(id)) {

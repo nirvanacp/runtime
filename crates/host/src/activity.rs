@@ -421,7 +421,40 @@ pub(crate) mod tests {
         assert_eq!(after_trim(60, true), (true, vec!["one".into()]), "the resumed applet is the last used");
         assert_eq!(after_trim(60, false), (true, vec!["three".into()]), "the applet suspended last stays");
         assert_eq!(after_trim(80, true), (true, vec!["one".into()]), "a resumed applet never retires");
-        assert_eq!(after_trim(80, false), (true, vec![]), "the last used retires too");
+        assert_eq!(after_trim(80, false), (true, vec![]), "the last used retires too, once suspended for a minute");
+    }
+
+    #[test]
+    fn a_complete_trim_retires_the_last_used_applet_after_a_minute_suspended() {
+        let mut host = started_host(true);
+        host.session_mut(APPLET).expect("session").active = Some("a".into());
+        host.hold(APPLET, "a", Some(ActivityLevel::Running), 0);
+        host.session_mut(APPLET).expect("session").suspended_at_ms = Some(crate::host::now_ms() - 1_000);
+        let commands = host.dispatch(ShellEvent::TrimMemory { level: 80 }).expect("dispatch");
+        assert!(host.is_live(APPLET), "a leave a second ago keeps the applet");
+        assert_eq!(discarded_views(&commands), ["b", "c"], "its covered pages go as before");
+        let wake = commands.iter().find_map(|c| match c {
+            ShellCommand::Wake { delay_ms } => Some(*delay_ms),
+            _ => None,
+        });
+        assert!(wake.is_some_and(|ms| ms > 58_000 && ms <= 59_000), "a wake when the minute is up, not {wake:?}");
+        host.dispatch(ShellEvent::Tick).expect("dispatch");
+        assert!(host.is_live(APPLET), "not before the minute");
+        host.session_mut(APPLET).expect("session").suspended_at_ms = Some(crate::host::now_ms() - 60_000);
+        host.dispatch(ShellEvent::Tick).expect("dispatch");
+        assert!(!host.is_live(APPLET), "the wake retires it, though it holds a page");
+    }
+
+    #[test]
+    fn a_return_before_the_minute_keeps_the_applet() {
+        let mut host = live_host();
+        host.session_mut(APPLET).expect("session").suspended_at_ms = Some(crate::host::now_ms());
+        host.dispatch(ShellEvent::TrimMemory { level: 80 }).expect("dispatch");
+        host.dispatch(ShellEvent::Resumed { applet_id: Some(APPLET.into()) }).expect("dispatch");
+        host.dispatch(ShellEvent::Suspended { applet_id: Some(APPLET.into()) }).expect("dispatch");
+        host.session_mut(APPLET).expect("session").suspended_at_ms = Some(crate::host::now_ms() - 60_000);
+        host.dispatch(ShellEvent::Tick).expect("dispatch");
+        assert!(host.is_live(APPLET), "a new suspension waits for its own limit");
     }
 
     /// A host whose contexts `a`, `b` and `c` started and finished loading, with a foreground that

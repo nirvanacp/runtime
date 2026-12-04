@@ -167,6 +167,9 @@ pub struct Session {
     pub suspended_at_ms: Option<u64>,
     /// Whether this suspension's `applet.kept` debug log line is written.
     pub kept_logged: bool,
+    /// `TRIM_MEMORY_COMPLETE` arrived during this suspension while the applet was the last used:
+    /// it retires once suspended for `TRIM_COMPLETE_RETIRE_MS`, hold or not.
+    pub trim_retire: bool,
     /// Each context's input budget, by context id, created on its first input call.
     pub input_budgets: HashMap<String, InputBudget>,
     /// When the contexts that have no view yet start (`mono_ms`); None once all have.
@@ -251,6 +254,7 @@ impl Session {
             open_context: None,
             suspended_at_ms: None,
             kept_logged: false,
+            trim_retire: false,
             input_budgets: HashMap::new(),
             start_next_at_ms: None,
             page_script: String::new(),
