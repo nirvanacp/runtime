@@ -16,6 +16,9 @@ pub const LOAD_TAIL_MS: u64 = 3_000;
 pub const CALL_TAIL_MS: u64 = 2_500;
 /// An `awake` hold drops to `running` after this long.
 pub const HOLD_AWAKE_MAX_MS: u64 = 30_000;
+/// The waiting contexts start this long after the first context's first commit, unless the
+/// release of its awake hold starts them sooner, so they do not load alongside its first page.
+pub const EAGER_AFTER_COMMIT_MS: u64 = 12_000;
 
 /// The tail a context gets once what keeps it busy now ends, or None when nothing does.
 fn busy_tail(session: &Session, id: &str, context: &ContextView, now: u64) -> Option<u64> {
@@ -147,10 +150,15 @@ impl Host {
         context.loading_until_ms = now + ready_ms;
         let url = context.url.clone();
         let script = session.page_script.clone();
-        // The waiting contexts start when this one's document commits, or after as long as a page may
-        // take to bind when it never does. A lazy one waits for its first use instead.
+        // The waiting contexts start once the first context's page has had its turn (see
+        // `context_committed` and `hold`), or after as long as a page may take to bind when it never
+        // commits. Another start never puts their turn off. A lazy one waits for its first use instead.
         let due = session.contexts.values().any(|c| c.due());
-        session.start_next_at_ms = due.then_some(now + ready_ms);
+        match (due, session.start_next_at_ms) {
+            (false, _) => (session.start_next_at_ms, session.eager_lead) = (None, None),
+            (true, None) => (session.start_next_at_ms, session.eager_lead) = (Some(now + ready_ms), Some(context_id.into())),
+            (true, Some(at)) => session.start_next_at_ms = Some(at.min(now + ready_ms)),
+        }
         let covered = session.revealed.as_deref() != Some(context_id);
         let view = ViewRef { applet_id: applet_id.into(), role: Role::Context(context_id.into()) };
         let start_script = Some(script);
@@ -178,11 +186,15 @@ impl Host {
         self.out.push(ShellCommand::SetLight { view, on });
     }
 
-    /// A started context's document committed: the applet's waiting contexts start in this dispatch.
-    pub fn context_committed(&mut self, applet_id: &str, now: u64) {
+    /// A started context's document committed. The first commit of the first context brings the
+    /// waiting contexts' turn to `EAGER_AFTER_COMMIT_MS` from now.
+    pub fn context_committed(&mut self, applet_id: &str, context_id: &str, now: u64) {
         let Some(session) = self.session_mut(applet_id) else { return };
-        if session.start_next_at_ms.is_some_and(|at| at > now) {
-            session.start_next_at_ms = Some(now);
+        if session.eager_lead.as_deref() != Some(context_id) {
+            return;
+        }
+        if let Some(at) = session.start_next_at_ms {
+            session.start_next_at_ms = Some(at.min(now + EAGER_AFTER_COMMIT_MS));
         }
     }
 
@@ -204,7 +216,7 @@ impl Host {
                 self.start_context_as(&applet_id, &id, true, now);
             }
             if let Some(session) = self.session_mut(&applet_id) {
-                session.start_next_at_ms = None;
+                (session.start_next_at_ms, session.eager_lead) = (None, None);
             }
         }
     }
@@ -275,14 +287,21 @@ impl Host {
         }
     }
 
-    /// The foreground's `context.hold`. `Resting` or no level releases the hold.
+    /// The foreground's `context.hold`. `Resting` or no level releases the hold. The first context
+    /// whose awake hold drops lets the waiting contexts start: the applet has what it needed from it.
     pub fn hold(&mut self, applet_id: &str, context_id: &str, level: Option<ActivityLevel>, now: u64) {
         let Some(context) = self.context_mut(applet_id, context_id) else { return };
+        let was_awake = matches!(context.hold, Some((ActivityLevel::Awake, _)));
         context.hold = match level {
             Some(ActivityLevel::Awake) => Some((ActivityLevel::Awake, now + HOLD_AWAKE_MAX_MS)),
             Some(ActivityLevel::Running) => Some((ActivityLevel::Running, 0)),
             Some(ActivityLevel::Resting) | None => None,
         };
+        let released = was_awake && level != Some(ActivityLevel::Awake);
+        let Some(session) = self.session_mut(applet_id) else { return };
+        if released && session.eager_lead.as_deref() == Some(context_id) && session.start_next_at_ms.is_some_and(|at| at > now) {
+            session.start_next_at_ms = Some(now);
+        }
     }
 
     /// A new foreground document knows none of the old one's holds.
@@ -343,14 +362,54 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_others_start_together_when_the_first_page_commits() {
+    fn the_others_start_together_twelve_seconds_after_the_first_page_commits() {
         let mut host = live_host();
         let now = crate::host::mono_ms();
         assert!(host.start_context(APPLET, "a", now));
         assert_eq!(created(&std::mem::take(&mut host.out)), ["a"]);
         let commands = host.dispatch(ShellEvent::DocumentStarted { view: view("a"), url: "https://example.com/a".into() }).expect("dispatch");
-        assert_eq!(created(&commands), ["b", "c"]);
+        assert!(created(&commands).is_empty(), "not alongside the first page");
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 1_000);
+        host.out.clear();
+        host.context_committed(APPLET, "a", 2_000);
+        host.context_committed(APPLET, "a", 3_000);
+        host.start_due_contexts(2_000 + EAGER_AFTER_COMMIT_MS - 1);
+        assert!(created(&host.out).is_empty());
+        host.start_due_contexts(2_000 + EAGER_AFTER_COMMIT_MS);
+        assert_eq!(created(&host.out), ["b", "c"]);
         assert_eq!(host.session(APPLET).and_then(|s| s.start_next_at_ms), None);
+    }
+
+    #[test]
+    fn the_others_start_when_the_first_page_s_awake_hold_is_released() {
+        let mut host = live_host();
+        host.hold(APPLET, "a", Some(ActivityLevel::Awake), 1_000);
+        host.start_context(APPLET, "a", 1_000);
+        host.out.clear();
+        host.context_committed(APPLET, "a", 2_000);
+        host.hold(APPLET, "a", Some(ActivityLevel::Awake), 3_000);
+        host.start_due_contexts(3_000);
+        assert!(created(&host.out).is_empty(), "a renewed hold is not a release");
+        host.hold(APPLET, "a", None, 4_000);
+        host.start_due_contexts(4_000);
+        assert_eq!(created(&host.out), ["b", "c"]);
+    }
+
+    #[test]
+    fn only_the_first_page_brings_the_others_turn_forward() {
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 1_000);
+        host.hold(APPLET, "b", Some(ActivityLevel::Awake), 1_000);
+        host.start_context(APPLET, "b", 1_000);
+        host.out.clear();
+        host.context_committed(APPLET, "b", 2_000);
+        host.hold(APPLET, "b", None, 2_000);
+        host.start_due_contexts(2_000 + EAGER_AFTER_COMMIT_MS);
+        assert!(created(&host.out).is_empty(), "the page the applet asked for is not the first");
+        host.context_committed(APPLET, "a", 3_000);
+        host.start_due_contexts(3_000 + EAGER_AFTER_COMMIT_MS);
+        assert_eq!(created(&host.out), ["c"]);
     }
 
     #[test]
@@ -380,12 +439,12 @@ pub(crate) mod tests {
         let mut host = live_host();
         host.start_context(APPLET, "a", 1_000);
         host.out.clear();
-        host.context_committed(APPLET, 2_000);
+        host.context_committed(APPLET, "a", 2_000);
         host.session_mut(APPLET).expect("session").suspended_at_ms = Some(2_000);
-        host.start_due_contexts(2_000);
+        host.start_due_contexts(2_000 + EAGER_AFTER_COMMIT_MS);
         assert!(created(&host.out).is_empty());
         host.session_mut(APPLET).expect("session").suspended_at_ms = None;
-        host.start_due_contexts(3_000);
+        host.start_due_contexts(3_000 + EAGER_AFTER_COMMIT_MS);
         assert_eq!(created(&host.out), ["b", "c"]);
     }
 
@@ -534,8 +593,8 @@ pub(crate) mod tests {
         let mut host = lazy_host();
         host.start_context(APPLET, "a", 1_000);
         host.out.clear();
-        host.context_committed(APPLET, 1_500);
-        host.start_due_contexts(1_500);
+        host.context_committed(APPLET, "a", 1_500);
+        host.start_due_contexts(1_500 + EAGER_AFTER_COMMIT_MS);
         assert_eq!(created(&host.out), ["b"]);
         let mut host = lazy_host();
         host.start_context(APPLET, "a", 1_000);

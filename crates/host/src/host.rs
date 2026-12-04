@@ -899,7 +899,7 @@ impl Host {
             }
         }
         self.foreground_event(&view.applet_id, "context.started", json!({ "id": id, "url": url }));
-        self.context_committed(&view.applet_id, now);
+        self.context_committed(&view.applet_id, id, now);
     }
 
     /// A committed navigation. A cross-document one that has not bound yet retires the previous

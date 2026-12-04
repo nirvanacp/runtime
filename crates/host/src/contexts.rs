@@ -174,6 +174,9 @@ pub struct Session {
     pub input_budgets: HashMap<String, InputBudget>,
     /// When the contexts that have no view yet start (`mono_ms`); None once all have.
     pub start_next_at_ms: Option<u64>,
+    /// The context whose start set `start_next_at_ms`: its first commit, or the first release of
+    /// its awake hold, brings the others' turn forward.
+    pub eager_lead: Option<String>,
     /// The revision's page script, read once when the applet starts; every context view gets it.
     /// An install retires the session, so it never outlives its revision.
     pub page_script: String,
@@ -257,6 +260,7 @@ impl Session {
             trim_retire: false,
             input_budgets: HashMap::new(),
             start_next_at_ms: None,
+            eager_lead: None,
             page_script: String::new(),
             subscriptions: BTreeMap::new(),
             next_subscription: 0,
