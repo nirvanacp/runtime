@@ -36,7 +36,7 @@ pub struct ContextView {
 }
 
 impl ContextView {
-    /// Whether the shell has this context's view. Contexts start one after another.
+    /// Whether the shell has this context's view. The others start once the first one's page commits.
     pub fn started(&self) -> bool {
         self.level.is_some()
     }
@@ -152,7 +152,7 @@ pub struct Session {
     pub kept_logged: bool,
     /// Each context's input budget, by context id, created on its first input call.
     pub input_budgets: HashMap<String, InputBudget>,
-    /// When the next context that has no view yet starts (`mono_ms`); None once all have.
+    /// When the contexts that have no view yet start (`mono_ms`); None once all have.
     pub start_next_at_ms: Option<u64>,
     /// The revision's page script, read once when the applet starts; every context view gets it.
     /// An install retires the session, so it never outlives its revision.

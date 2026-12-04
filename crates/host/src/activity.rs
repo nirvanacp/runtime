@@ -17,10 +17,6 @@ pub const CALL_TAIL_MS: u64 = 2_500;
 /// An `awake` hold drops to `running` after this long.
 pub const HOLD_AWAKE_MAX_MS: u64 = 30_000;
 
-/// The next context of an applet starts this long after the previous one bound, so their first
-/// loads do not compete.
-pub const START_STAGGER_MS: u64 = 3_000;
-
 /// The tail a context gets once what keeps it busy now ends, or None when nothing does.
 fn busy_tail(session: &Session, id: &str, context: &ContextView, now: u64) -> Option<u64> {
     if context.navigating_since.is_some() || now < context.loading_until_ms {
@@ -120,7 +116,8 @@ impl Host {
         context.loading_until_ms = now + ready_ms;
         let url = context.url.clone();
         let script = session.page_script.clone();
-        // The next context waits for this one to bind, or for as long as a page may take to.
+        // The waiting contexts start when this one's document commits, or after as long as a page may
+        // take to bind when it never does.
         let waiting = session.contexts.values().any(|c| !c.started());
         session.start_next_at_ms = waiting.then_some(now + ready_ms);
         let covered = session.revealed.as_deref() != Some(context_id);
@@ -150,36 +147,32 @@ impl Host {
         self.out.push(ShellCommand::SetLight { view, on });
     }
 
-    /// A context document bound: the applet's next context may start after the stagger.
-    pub fn context_bound(&mut self, applet_id: &str, now: u64) {
+    /// A started context's document committed: the applet's waiting contexts start in this dispatch.
+    pub fn context_committed(&mut self, applet_id: &str, now: u64) {
         let Some(session) = self.session_mut(applet_id) else { return };
-        if let Some(at) = session.start_next_at_ms
-            && now + START_STAGGER_MS < at
-        {
-            session.start_next_at_ms = Some(now + START_STAGGER_MS);
-            self.out.push(ShellCommand::Wake { delay_ms: START_STAGGER_MS });
+        if session.start_next_at_ms.is_some_and(|at| at > now) {
+            session.start_next_at_ms = Some(now);
         }
     }
 
-    /// Starts the next context, in manifest order, of each applet in front whose turn has come.
+    /// Starts every waiting context, in manifest order, of each applet in front whose turn has come.
     pub fn start_due_contexts(&mut self, now: u64) {
         let due = |s: &&Session| s.suspended_at_ms.is_none() && s.start_next_at_ms.is_some_and(|at| at <= now);
         let applets: Vec<String> = self.contexts.sessions.values().filter(due).map(|s| s.applet_id.clone()).collect();
         for applet_id in applets {
-            let next = self.active_manifest(&applet_id).and_then(|(_, manifest)| {
-                let session = self.session(&applet_id)?;
-                let waiting = |id: &&String| session.contexts.get(*id).is_some_and(|c| !c.started());
-                manifest.contexts.iter().map(|c| &c.id).find(waiting).cloned()
-            });
-            match next {
-                Some(id) => {
-                    self.start_context(&applet_id, &id, now);
-                }
-                None => {
-                    if let Some(session) = self.session_mut(&applet_id) {
-                        session.start_next_at_ms = None;
-                    }
-                }
+            let waiting: Vec<String> = self
+                .active_manifest(&applet_id)
+                .and_then(|(_, manifest)| {
+                    let session = self.session(&applet_id)?;
+                    let waiting = |id: &&String| session.contexts.get(*id).is_some_and(|c| !c.started());
+                    Some(manifest.contexts.iter().map(|c| &c.id).filter(waiting).cloned().collect())
+                })
+                .unwrap_or_default();
+            for id in waiting {
+                self.start_context(&applet_id, &id, now);
+            }
+            if let Some(session) = self.session_mut(&applet_id) {
+                session.start_next_at_ms = None;
             }
         }
     }
@@ -225,5 +218,99 @@ impl Host {
         for context in session.contexts.values_mut() {
             context.hold = None;
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::contexts::ContextView;
+
+    pub const APPLET: &str = "test-applet";
+
+    /// A host with a live applet whose contexts `a`, `b` and `c` have no views yet.
+    pub fn live_host() -> Host {
+        let manifest: Manifest = serde_json::from_value(json!({
+            "schemaVersion": 1,
+            "id": APPLET,
+            "name": "Test",
+            "origins": ["https://example.com"],
+            "foreground": { "kind": "web", "entry": "index.html" },
+            "contexts": [
+                { "id": "a", "startUrl": "https://example.com/a" },
+                { "id": "b", "startUrl": "https://example.com/b" },
+                { "id": "c", "startUrl": "https://example.com/c" }
+            ],
+            "capabilities": {}
+        }))
+        .expect("test manifest");
+        let mut host = Host::default();
+        let mut session = Session::new(APPLET.into(), 1, false);
+        for context in &manifest.contexts {
+            session.contexts.insert(context.id.clone(), ContextView::at(context.start_url.clone()));
+        }
+        host.applets.install_in_memory(manifest);
+        host.contexts.sessions.insert(APPLET.into(), session);
+        host
+    }
+
+    pub fn view(id: &str) -> ViewRef {
+        ViewRef { applet_id: APPLET.into(), role: Role::Context(id.into()) }
+    }
+
+    /// The contexts whose views the commands create, in order.
+    pub fn created(commands: &[ShellCommand]) -> Vec<String> {
+        let id = |c: &ShellCommand| match c {
+            ShellCommand::CreateView { view: ViewRef { role: Role::Context(id), .. }, .. } => Some(id.clone()),
+            _ => None,
+        };
+        commands.iter().filter_map(id).collect()
+    }
+
+    #[test]
+    fn the_others_start_together_when_the_first_page_commits() {
+        let mut host = live_host();
+        let now = crate::host::mono_ms();
+        assert!(host.start_context(APPLET, "a", now));
+        assert_eq!(created(&std::mem::take(&mut host.out)), ["a"]);
+        let commands = host.dispatch(ShellEvent::DocumentStarted { view: view("a"), url: "https://example.com/a".into() }).expect("dispatch");
+        assert_eq!(created(&commands), ["b", "c"]);
+        assert_eq!(host.session(APPLET).and_then(|s| s.start_next_at_ms), None);
+    }
+
+    #[test]
+    fn a_later_commit_starts_nothing_more() {
+        let mut host = live_host();
+        let now = crate::host::mono_ms();
+        host.start_context(APPLET, "a", now);
+        host.dispatch(ShellEvent::DocumentStarted { view: view("a"), url: "https://example.com/a".into() }).expect("dispatch");
+        let commands = host.dispatch(ShellEvent::DocumentStarted { view: view("b"), url: "https://example.com/b".into() }).expect("dispatch");
+        assert!(created(&commands).is_empty());
+    }
+
+    #[test]
+    fn the_others_start_after_the_fallback_when_the_first_never_commits() {
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 1_000);
+        host.out.clear();
+        let fallback = 1_000 + host.limits.document_ready_ms;
+        host.start_due_contexts(fallback - 1);
+        assert!(created(&host.out).is_empty());
+        host.start_due_contexts(fallback);
+        assert_eq!(created(&host.out), ["b", "c"]);
+    }
+
+    #[test]
+    fn a_suspended_applet_waits_to_start_its_pages() {
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 1_000);
+        host.out.clear();
+        host.context_committed(APPLET, 2_000);
+        host.session_mut(APPLET).expect("session").suspended_at_ms = Some(2_000);
+        host.start_due_contexts(2_000);
+        assert!(created(&host.out).is_empty());
+        host.session_mut(APPLET).expect("session").suspended_at_ms = None;
+        host.start_due_contexts(3_000);
+        assert_eq!(created(&host.out), ["b", "c"]);
     }
 }

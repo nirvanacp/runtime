@@ -267,7 +267,6 @@ impl Host {
                 let data = json!({ "id": id, "generation": document_generation, "url": url });
                 self.foreground_event(&view.applet_id, "context.bound", data);
                 let now = crate::host::mono_ms();
-                self.context_bound(&view.applet_id, now);
                 self.open_watches(&view.applet_id, id, now);
             }
             // A new foreground knows none of the old one's watches and calls; the pages drop them.
