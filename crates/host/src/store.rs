@@ -246,7 +246,8 @@ struct Entry {
     /// When the page's read last became empty (milliseconds of the thread's clock); `None` while
     /// it has data, and for a value read from a file.
     empty_since: Option<u64>,
-    /// The value with data that an empty snapshot replaced, and when it last changed.
+    /// The value with data that an empty snapshot, or a patch that emptied the list, replaced,
+    /// and when it last changed.
     before: Option<(Value, u64)>,
     /// When the entry was last used, for least-recently-used eviction.
     used: u64,
@@ -365,7 +366,12 @@ impl Store {
             }
             return None;
         }
+        let mut replaced = None;
         if let Some(snapshot) = &mut entry.snapshot {
+            // A patch that empties a list keeps the list it replaced, as an empty snapshot does.
+            if !empty(snapshot) && empties(&data) {
+                replaced = Some((snapshot.clone(), entry.at));
+            }
             patch(snapshot, &data);
             entry.size_estimate += bytes.len();
             if entry.size_estimate > VALUE_MAX_BYTES {
@@ -381,6 +387,8 @@ impl Store {
         };
         if entry.empty_since.is_none() {
             entry.before = None;
+        } else if replaced.is_some() {
+            entry.before = replaced;
         }
         entry.at = crate::host::now_ms();
         entry.unsaved = true;
@@ -594,6 +602,11 @@ fn patch(snapshot: &mut Value, change: &Value) {
     }
 }
 
+/// The patch leaves its list without items.
+fn empties(change: &Value) -> bool {
+    change.get("order").and_then(Value::as_array).is_some_and(Vec::is_empty)
+}
+
 /// The snapshot read nothing: a list without items, or a null value.
 pub fn empty(snapshot: &Value) -> bool {
     match snapshot.get("order") {
@@ -642,6 +655,23 @@ mod tests {
         assert_eq!(file.snapshot.get("order"), Some(&json!(["1", "2"])));
         store.apply(snapshot(&["3"]));
         assert_eq!(cached_order(&mut store), Some(json!(["3"])));
+        let _ = std::fs::remove_dir_all(&store.root);
+    }
+
+    #[test]
+    fn a_patch_that_empties_the_list_never_replaces_the_kept_value() {
+        let mut store = store();
+        store.apply(snapshot(&["1", "2"]));
+        store.write_due();
+        let change = json!({ "remove": ["1", "2"], "order": [] });
+        let emit = Emit { kind: EmitKind::Patch, seq: 1, data: serde_json::to_vec(&change).expect("json"), ..snapshot(&[]) };
+        store.apply(emit);
+        store.started -= Duration::from_millis(1_000);
+        assert_eq!(store.next_write(), None);
+        store.write_due();
+        assert_eq!(cached_order(&mut store), Some(json!(["1", "2"])));
+        let file: Saved = serde_json::from_slice(&std::fs::read(store.file(&snapshot(&[]).key)).expect("file")).expect("saved");
+        assert_eq!(file.snapshot.get("order"), Some(&json!(["1", "2"])));
         let _ = std::fs::remove_dir_all(&store.root);
     }
 
