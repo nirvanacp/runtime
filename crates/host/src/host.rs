@@ -820,7 +820,8 @@ impl Host {
             (None, true) => self.active_manifest(applet_id).map(|(_, m)| m.contexts.iter().map(|c| c.id.clone()).collect()).unwrap_or_default(),
             (None, false) => Vec::new(),
         };
-        let target = candidates.into_iter().find(|id| session.contexts.get(id).is_some_and(|c| c.can_go_back));
+        // A discarded page keeps its history but has no view to step back in.
+        let target = candidates.into_iter().find(|id| session.contexts.get(id).is_some_and(|c| c.started() && c.can_go_back));
         let Some((id, view)) = target.and_then(|id| self.context_view(applet_id, &id).map(|view| (id, view))) else {
             return self.leave_on_back(applet_id);
         };

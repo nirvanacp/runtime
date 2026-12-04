@@ -1035,6 +1035,19 @@ mod tests {
     }
 
     #[test]
+    fn back_never_steps_back_in_a_discarded_page() {
+        let mut host = discarded_host();
+        host.context_mut(APPLET, "c").expect("context").can_go_back = true;
+        let back = |host: &mut Host| host.dispatch(ShellEvent::Back { applet_id: Some(APPLET.into()) }).expect("dispatch");
+        let commands = back(&mut host);
+        assert!(!commands.iter().any(|c| matches!(c, ShellCommand::HistoryGo { .. })));
+        assert!(commands.iter().any(|c| matches!(c, ShellCommand::MoveTaskToBack { .. })));
+        host.context_mut(APPLET, "b").expect("context").can_go_back = true;
+        let commands = back(&mut host);
+        assert!(commands.iter().any(|c| matches!(c, ShellCommand::HistoryGo { view, .. } if *view == crate::activity::tests::view("b"))));
+    }
+
+    #[test]
     fn a_lazy_page_starts_when_the_applet_first_uses_it() {
         use crate::activity::tests::{created, lazy_host};
         let mut host = lazy_host();
