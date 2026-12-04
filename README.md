@@ -58,7 +58,7 @@ Genesis is split into sibling repositories that sit side by side in one workspac
 | Project | Location in the workspace | What it is |
 | --- | --- | --- |
 | Runtime | `runtime/`, this repository | Everything that runs applets on a device. Today that is the Genesis Android app: the Java shell, the Rust host, the servelet runtime and the APK build |
-| [Let](https://github.com/nirvanacp/let) | `let/` | The framework applets and servelets are built with: `@nirvanacp/sdk`, `@nirvanacp/core`, the `let-applet` and `let-servelet` tools, the Go servelet library, and the instructions coding agents follow |
+| [Let](https://github.com/nirvanacp/let) | `let/` | The framework applets and servelets are built with: `@nirvanacp/sdk`, `@nirvanacp/let`, the `let-applet` and `let-servelet` tools, the Go servelet library, and the instructions coding agents follow |
 | Applets | `applets/` | A plain folder of applet repositories, at any depth, such as the [examples](#example-applets). An applet's servelet lives in its own repository, under `servelets/<id>/` |
 
 If you want to build an app, you only need the Let packages and the Genesis developer build. You don't need this repository, and you don't need to read any Java or Rust.

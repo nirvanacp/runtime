@@ -47,12 +47,12 @@ async function requireFile(filename, message) {
   try { await access(filename); } catch { throw new Error(message); }
 }
 
-// Builds Let's framework packages in dependency order: core, then the SDK that applets bundle.
+// Builds Let's framework packages in dependency order: @nirvanacp/let, then the SDK that applets bundle.
 async function check() {
   if (process.versions.node !== "24.15.0") throw new Error("Use Node 24.15.0: nvm install && nvm use, or set genesis.node in android/local.properties");
   const tsc = path.join(letDirectory, "node_modules/typescript/lib/tsc.js");
   await requireFile(tsc, `Missing Let's npm dependencies. Run npm ci in ${letDirectory}.`);
-  run(process.execPath, [tsc, "-p", path.join(letDirectory, "packages/core/tsconfig.json")]);
+  run(process.execPath, [tsc, "-p", path.join(letDirectory, "packages/let/tsconfig.json")]);
   run(process.execPath, [path.join(letDirectory, "packages/sdk/build.mjs")]);
   run(process.execPath, [tsc, "-p", path.join(letDirectory, "packages/sdk/tsconfig.json")]);
 }
@@ -101,7 +101,7 @@ async function downloadRelease({ id, release }) {
 
 // Fails unless the bundle and record bytes are the pinned release of this applet.
 async function checkRelease(id, release, bundleBytes, recordBytes) {
-  const { validateReleaseRecord } = await importLet("packages/core/dist/index.js");
+  const { validateReleaseRecord } = await importLet("packages/let/dist/index.js");
   const failure = `${id} release ${release.tag} from ${release.repository}`;
   const actual = sha256(bundleBytes);
   if (actual !== release.sha256) throw new Error(`${failure}: the bundle's SHA-256 is ${actual}, but genesis.packages.json pins ${release.sha256}`);
@@ -146,7 +146,7 @@ async function resolveApplet({ id, drawer, release, base, manifest }) {
 // Each selected applet becomes assets/bundles/applet-<id>.bundle.json, which the shell stages on
 // the first launch after an install or update. A published release also brings its record.
 async function assets() {
-  // Let's applet tools import @nirvanacp/core, which check() has just built.
+  // Let's applet tools import @nirvanacp/let, which check() has just built.
   const { readPackages, requireSource } = await import("../../tools/check-packages.mjs");
   const output = path.join(generated, "assets");
   await rm(output, { recursive: true, force: true });

@@ -90,8 +90,8 @@ jobs:
         with:
           path: runtime
           persist-credentials: false
-      # The runtime records no Let commit: its package.json version is the framework version it
-      # builds with, and names the Let tag. check:packages below fails unless Let's packages agree.
+      # The runtime records no Let commit: its package.json version is the Let repository version
+      # it builds with, and names the Let tag. check:packages below fails unless Let's packages agree.
       - name: Read the framework version
         id: framework
         run: |
@@ -108,9 +108,9 @@ jobs:
         env:
           VERSION: ${{ steps.framework.outputs.version }}
         run: |
-          let="$(node -p 'require("../let/packages/core/package.json").version')"
+          let="$(node -p 'require("../let/package.json").version')"
           if [ "$let" != "$VERSION" ]; then
-            echo "::error::Let v$VERSION has @nirvanacp/core $let; the runtime's package.json names $VERSION."
+            echo "::error::Let v$VERSION has repository version $let; the runtime's package.json names $VERSION."
             exit 1
           fi
       - name: Read the app version
