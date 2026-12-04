@@ -263,6 +263,8 @@ final class GeckoPage implements WebsitePage {
      */
     private void routeHistory(int id, String url, boolean replace, int docs) {
         long started = android.os.SystemClock.uptimeMillis();
+        // A replacing step's commit stays on the current entry, as `replace` does.
+        if (replace) expectedIndex = Math.max(0, history.index());
         routed = answer -> {
             if (destroyed || id != routing) return;
             boolean answered = answer.optBoolean("answered") || documents != docs;
@@ -423,24 +425,36 @@ final class GeckoPage implements WebsitePage {
 
     /**
      * GeckoView sends its history list about a second after the commit, too late for the applet,
-     * so a commit is reported at once with the entry it must have landed on: the one a history move
-     * or a replacing load asked for, the same one for a reload, otherwise a new entry after the
-     * current one, which drops the entries forward of it.
+     * so a commit is reported at once with the entry it must have landed on; see `afterCommit`.
      */
     private void committed(Views.Committed committed) {
+        history = afterCommit(history, expectedIndex, committed.url, committed.sameDocument, committed.reload);
+        expectedIndex = -1;
+        report(committed);
+    }
+
+    /**
+     * The history a commit of `url` leaves: at the entry a history move or a replacing load or
+     * history step asked for (`expected`), the same one for a reload or for a same-document commit
+     * of the current entry's own URL, otherwise a new entry after the current one, which drops the
+     * entries forward of it. A website that updates the entry it just loaded, as X does with
+     * `replaceState` of the same URL, so adds no entry; GeckoView's own list corrects a same-URL
+     * `pushState` about a second later.
+     */
+    static History afterCommit(History history, int expected, String url, boolean sameDocument, boolean reload) {
         int index = history.index();
         List<String> urls = new ArrayList<>(history.urls());
-        if (expectedIndex >= 0 && expectedIndex < Math.max(urls.size(), 1)) index = expectedIndex;
-        else if (!committed.reload || index < 0) {
+        boolean sameEntry = sameDocument && index >= 0 && index < urls.size() && url.equals(urls.get(index));
+        if (expected >= 0 && expected < Math.max(urls.size(), 1)) index = expected;
+        else if (sameEntry) { /* The current entry, unchanged. */ }
+        else if (!reload || index < 0) {
             index++;
             urls = new ArrayList<>(urls.subList(0, Math.min(index, urls.size())));
-            urls.add(committed.url);
+            urls.add(url);
         }
-        expectedIndex = -1;
-        if (index < urls.size()) urls.set(index, committed.url);
-        else urls.add(committed.url);
-        history = new History(index, urls.size(), urls);
-        report(committed);
+        if (index < urls.size()) urls.set(index, url);
+        else urls.add(url);
+        return new History(index, urls.size(), urls);
     }
 
     private void report(Views.Committed committed) {
