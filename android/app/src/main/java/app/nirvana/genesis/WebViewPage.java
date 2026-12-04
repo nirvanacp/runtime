@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Bundle;
 import android.security.KeyChain;
 import android.view.View;
 import android.webkit.ClientCertRequest;
@@ -237,6 +238,16 @@ final class WebViewPage implements WebsitePage {
     @Override public void load(String url) {
         routing++;
         web.loadUrl(url);
+    }
+
+    @Override public Object saveState() {
+        Bundle state = new Bundle();
+        return web.saveState(state) == null ? null : state;
+    }
+
+    @Override public void restore(Object state, String url) {
+        routing++;
+        if (!(state instanceof Bundle) || web.restoreState((Bundle) state) == null) web.loadUrl(url);
     }
 
     @Override public void replace(String url) {

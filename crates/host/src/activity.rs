@@ -42,6 +42,19 @@ fn wanted_level(context: &ContextView, suspended: bool, busy: bool, now: u64) ->
     }
 }
 
+/// Whether the context's page may be discarded: started, not the one the applet shows or the
+/// revealed one, not held, and with no open call, dialog, navigation or load.
+fn discardable(session: &Session, id: &str, context: &ContextView, now: u64) -> bool {
+    context.started()
+        && session.active.as_deref() != Some(id)
+        && session.revealed.as_deref() != Some(id)
+        && context.hold.is_none()
+        && !session.calls.values().any(|c| c.context_id == id)
+        && !session.dialogs.contains_key(id)
+        && context.navigating_since.is_none()
+        && now >= context.loading_until_ms
+}
+
 impl Host {
     /// Sends the shell each context's level when it changed, and wakes the host when the next
     /// level can drop. Runs after every shell event. A page that wakes from rest is asked for a
@@ -107,6 +120,7 @@ impl Host {
 
     /// Creates the context's view at its stored URL, unless it exists. Returns whether it did.
     /// A foreground call that names a context starts it, so the page the user is on never waits.
+    /// A discarded context's view is restored instead, from the state the shell saved.
     pub fn start_context(&mut self, applet_id: &str, context_id: &str, now: u64) -> bool {
         if self.session(applet_id).and_then(|s| s.contexts.get(context_id)).is_none_or(|c| c.started()) {
             return false;
@@ -116,8 +130,10 @@ impl Host {
         let ready_ms = self.limits.document_ready_ms;
         let Some(session) = self.session_mut(applet_id) else { return false };
         let Some(context) = session.contexts.get_mut(context_id) else { return false };
+        let restore = std::mem::take(&mut context.discarded);
         if debug_log::on(applet_id) {
-            debug_log::host(applet_id, "context.start", json!({ "id": context_id }));
+            let event = if restore { "context.restore" } else { "context.start" };
+            debug_log::host(applet_id, event, json!({ "id": context_id }));
         }
         // A new view starts awake in the shell, and stays so while its first page loads.
         context.level = Some(ActivityLevel::Awake);
@@ -126,14 +142,14 @@ impl Host {
         let script = session.page_script.clone();
         // The waiting contexts start when this one's document commits, or after as long as a page may
         // take to bind when it never does.
-        let waiting = session.contexts.values().any(|c| !c.started());
+        let waiting = session.contexts.values().any(|c| c.waiting());
         session.start_next_at_ms = waiting.then_some(now + ready_ms);
         let covered = session.revealed.as_deref() != Some(context_id);
-        self.out.push(ShellCommand::CreateView {
-            view: ViewRef { applet_id: applet_id.into(), role: Role::Context(context_id.into()) },
-            url,
-            origins,
-            start_script: Some(script),
+        let view = ViewRef { applet_id: applet_id.into(), role: Role::Context(context_id.into()) };
+        let start_script = Some(script);
+        self.out.push(match restore {
+            true => ShellCommand::RestoreView { view, url, origins, start_script },
+            false => ShellCommand::CreateView { view, url, origins, start_script },
         });
         if covered {
             self.set_light(applet_id, context_id, true);
@@ -172,7 +188,7 @@ impl Host {
                 .active_manifest(&applet_id)
                 .and_then(|(_, manifest)| {
                     let session = self.session(&applet_id)?;
-                    let waiting = |id: &&String| session.contexts.get(*id).is_some_and(|c| !c.started());
+                    let waiting = |id: &&String| session.contexts.get(*id).is_some_and(|c| c.waiting());
                     Some(manifest.contexts.iter().map(|c| &c.id).filter(waiting).cloned().collect())
                 })
                 .unwrap_or_default();
@@ -183,6 +199,45 @@ impl Host {
                 session.start_next_at_ms = None;
             }
         }
+    }
+
+    /// Discards every idle covered context page of every live applet whose foreground follows
+    /// `context.discarded`, to free memory. Returns how many it discarded.
+    pub fn discard_idle(&mut self, now: u64) -> usize {
+        if !self.limits.discard {
+            return 0;
+        }
+        let mut idle = Vec::new();
+        for session in self.contexts.sessions.values().filter(|s| s.discard) {
+            let ids = session.contexts.iter().filter(|(id, context)| discardable(session, id, context, now));
+            idle.extend(ids.map(|(id, _)| (session.applet_id.clone(), id.clone())));
+        }
+        for (applet_id, id) in &idle {
+            self.discard_context(applet_id, id);
+        }
+        idle.len()
+    }
+
+    /// Destroys the context's view and keeps the context: its URL, history, subscriptions and the
+    /// store's kept values. The next call that starts the context restores the view.
+    fn discard_context(&mut self, applet_id: &str, id: &str) {
+        let view = ViewRef { applet_id: applet_id.into(), role: Role::Context(id.into()) };
+        self.retire_document(&view);
+        let Some(context) = self.context_mut(applet_id, id) else { return };
+        context.level = None;
+        context.discarded = true;
+        context.awake_until_ms = 0;
+        context.busy_tail_ms = 0;
+        if debug_log::on(applet_id) {
+            debug_log::host(applet_id, "context.discard", json!({ "id": id }));
+        }
+        self.out.push(ShellCommand::DiscardView { view });
+        self.foreground_event(applet_id, "context.discarded", json!({ "id": id }));
+    }
+
+    /// Whether the context's view was discarded and not restored yet.
+    pub fn discarded(&self, applet_id: &str, id: &str) -> bool {
+        self.session(applet_id).and_then(|s| s.contexts.get(id)).is_some_and(|c| c.discarded)
     }
 
     /// Keeps the context awake until `until_ms` at least.
@@ -357,6 +412,66 @@ pub(crate) mod tests {
         assert_eq!(after_trim(60, false), (true, vec!["three".into()]), "the applet suspended last stays");
         assert_eq!(after_trim(80, true), (true, vec!["one".into()]), "a resumed applet never retires");
         assert_eq!(after_trim(80, false), (true, vec![]), "the last used retires too");
+    }
+
+    /// A host whose contexts `a`, `b` and `c` started and finished loading, with a foreground that
+    /// follows `context.discarded` when `discard` is true.
+    pub fn started_host(discard: bool) -> Host {
+        let mut host = live_host();
+        for id in ["a", "b", "c"] {
+            host.start_context(APPLET, id, 0);
+            host.context_mut(APPLET, id).expect("context").loading_until_ms = 0;
+        }
+        host.session_mut(APPLET).expect("session").discard = discard;
+        host.out.clear();
+        host
+    }
+
+    /// The contexts whose views the commands discard, in order.
+    pub fn discarded_views(commands: &[ShellCommand]) -> Vec<String> {
+        let id = |c: &ShellCommand| match c {
+            ShellCommand::DiscardView { view: ViewRef { role: Role::Context(id), .. } } => Some(id.clone()),
+            _ => None,
+        };
+        commands.iter().filter_map(id).collect()
+    }
+
+    #[test]
+    fn only_idle_covered_pages_are_discarded() {
+        let mut host = started_host(true);
+        host.session_mut(APPLET).expect("session").active = Some("a".into());
+        host.hold(APPLET, "b", Some(ActivityLevel::Running), 1_000);
+        assert_eq!(host.discard_idle(1_000), 1);
+        assert_eq!(discarded_views(&host.out), ["c"]);
+        assert!(host.discarded(APPLET, "c"));
+        let c = host.context_mut(APPLET, "c").expect("context");
+        assert!(!c.started() && !c.waiting(), "a discarded page is neither started nor waiting to start");
+        host.out.clear();
+        host.hold(APPLET, "b", None, 1_000);
+        host.context_mut(APPLET, "b").expect("context").loading_until_ms = 2_000;
+        assert_eq!(host.discard_idle(1_000), 0, "a loading page stays");
+        host.session_mut(APPLET).expect("session").revealed = Some("b".into());
+        assert_eq!(host.discard_idle(3_000), 0, "the revealed page stays");
+    }
+
+    #[test]
+    fn pages_are_discarded_only_for_a_foreground_that_follows_it() {
+        let mut host = started_host(false);
+        assert_eq!(host.discard_idle(1_000), 0);
+        let mut host = started_host(true);
+        host.limits.discard = false;
+        assert_eq!(host.discard_idle(1_000), 0);
+        assert!(discarded_views(&host.out).is_empty());
+    }
+
+    #[test]
+    fn a_critical_trim_discards_idle_pages() {
+        let mut host = started_host(true);
+        let commands = host.dispatch(ShellEvent::TrimMemory { level: 15 }).expect("dispatch");
+        assert_eq!(discarded_views(&commands), ["a", "b", "c"]);
+        let mut host = started_host(true);
+        let commands = host.dispatch(ShellEvent::TrimMemory { level: 10 }).expect("dispatch");
+        assert!(discarded_views(&commands).is_empty(), "a low trim keeps the pages");
     }
 
     #[test]

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 use std::collections::BTreeMap;
 
-const FOREGROUND_METHODS: [&str; 29] = [
+const FOREGROUND_METHODS: [&str; 30] = [
     "ui.ready",
     "storage.get",
     "storage.list",
@@ -35,6 +35,7 @@ const FOREGROUND_METHODS: [&str; 29] = [
     "store.forget",
     "context.grant",
     "context.hold",
+    "context.active",
     "files.pick",
     "files.release",
     "downloads.save",
@@ -160,7 +161,7 @@ impl Host {
         }
         let Ok(message) = serde_json::from_str::<DocumentMessage>(payload) else { return };
         match message {
-            DocumentMessage::Hello { protocol, url } => self.hello(view, protocol, url),
+            DocumentMessage::Hello { protocol, url, client } => self.hello(view, protocol, url, client.discard),
             DocumentMessage::Request { document_id, request_id, method, params } => {
                 let Some(current) = self.documents.current(&view).map(|d| d.id.clone()) else { return };
                 // Every request of a bound document names it; one that does not is from a
@@ -211,7 +212,7 @@ impl Host {
 
     /// Binds a new document. A context document takes the context's next generation and
     /// replaces the context's previous document.
-    fn hello(&mut self, view: ViewRef, protocol: u32, url: String) {
+    fn hello(&mut self, view: ViewRef, protocol: u32, url: String, discard: bool) {
         let Some((revision, manifest)) = self.active_manifest(&view.applet_id).map(|(r, m)| (r, m.clone())) else { return };
         let context_id = match &view.role {
             Role::Context(id) if manifest.contexts.iter().any(|c| &c.id == id) => Some(id.clone()),
@@ -274,6 +275,8 @@ impl Host {
                 if let Some(session) = self.session_mut(&view.applet_id) {
                     session.subscriptions.clear();
                     session.held.clear();
+                    session.active = None;
+                    session.discard = discard;
                 }
                 self.forget_dirty(&view.applet_id, None);
                 self.release_holds(&view.applet_id);
@@ -391,12 +394,14 @@ impl Host {
                 let Some(url) = web_url(&url) else {
                     return error(ErrorCode::InvalidArgument, "context.navigate needs an http or https URL");
                 };
-                // A context that has not started yet starts at the URL instead of its own.
-                if let Some(context) = self.context_mut(applet_id, &id).filter(|c| !c.started()) {
+                // A context that has not started yet starts at the URL instead of its own. A discarded
+                // one is restored first, so its history stays, and then loads the URL.
+                if let Some(context) = self.context_mut(applet_id, &id).filter(|c| c.waiting()) {
                     context.url = url;
                     self.start_context(applet_id, &id, now);
                     return ok();
                 }
+                self.start_context(applet_id, &id, now);
                 // The page routes only on its own origin, and only while its document is bound.
                 let origin = |u: &str| url::Url::parse(u).map(|u| u.origin().ascii_serialization()).ok();
                 let context = self.session(applet_id).and_then(|s| s.contexts.get(&id));
@@ -416,8 +421,10 @@ impl Host {
             Call::ContextBack { id, steps } => {
                 let Some(target) = self.context_view(applet_id, &id) else { return unknown_context(&id) };
                 let steps = steps.unwrap_or(1).clamp(1, i32::MAX as u32) as i32;
-                if self.start_context(applet_id, &id, now) {
-                    return ok(); // A page that starts now has no history to move through.
+                // A page that starts now has no history to move through; a restored one keeps its own.
+                let discarded = self.discarded(applet_id, &id);
+                if self.start_context(applet_id, &id, now) && !discarded {
+                    return ok();
                 }
                 self.begin_load(&target, now);
                 self.out.push(ShellCommand::HistoryGo { view: target, delta: -steps });
@@ -425,7 +432,8 @@ impl Host {
             }
             Call::ContextForward { id } => {
                 let Some(target) = self.context_view(applet_id, &id) else { return unknown_context(&id) };
-                if self.start_context(applet_id, &id, now) {
+                let discarded = self.discarded(applet_id, &id);
+                if self.start_context(applet_id, &id, now) && !discarded {
                     return ok();
                 }
                 self.begin_load(&target, now);
@@ -532,8 +540,25 @@ impl Host {
                 if !self.limits.activity {
                     return error(ErrorCode::UnknownMethod, "Holds are not available in this Genesis");
                 }
-                self.start_context(applet_id, &id, now);
+                // A hold does not start a page: it applies once the page starts or is restored.
                 self.hold(applet_id, &id, level, now);
+                ok()
+            }
+            Call::ContextActive { id } => {
+                if !self.limits.discard {
+                    return error(ErrorCode::UnknownMethod, "context.active is not available in this Genesis");
+                }
+                if let Some(id) = &id
+                    && self.context_view(applet_id, id).is_none()
+                {
+                    return unknown_context(id);
+                }
+                if let Some(session) = self.session_mut(applet_id) {
+                    session.active = id.clone();
+                }
+                if let Some(id) = id {
+                    self.start_context(applet_id, &id, now);
+                }
                 ok()
             }
             Call::PageFiles { call_id, ids } => match self.page_files(view, document_id, request_id, call_id, ids) {
@@ -860,7 +885,7 @@ fn web_url(value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::activity::tests::{APPLET, live_host, view};
+    use crate::activity::tests::{APPLET, discarded_views, live_host, view};
 
     /// The `same_document` of the `LoadUrl` a foreground `context.navigate` to `url` sends.
     fn navigate(host: &mut Host, url: &str) -> Option<bool> {
@@ -931,6 +956,77 @@ mod tests {
             _ => None,
         });
         assert_eq!(same_document, Some(false));
+    }
+
+    /// A foreground call to the host with `params`; the commands it sent.
+    fn foreground_call(host: &mut Host, method: &str, params: Value) -> Vec<ShellCommand> {
+        let foreground = ViewRef { applet_id: APPLET.into(), role: Role::Foreground };
+        host.out.clear();
+        let _ = host.call(&foreground, "foreground", 1, method, params, 1_000);
+        std::mem::take(&mut host.out)
+    }
+
+    /// The contexts whose views the commands restore, in order.
+    fn restored(commands: &[ShellCommand]) -> Vec<String> {
+        let id = |c: &ShellCommand| match c {
+            ShellCommand::RestoreView { view: ViewRef { role: Role::Context(id), .. }, .. } => Some(id.clone()),
+            _ => None,
+        };
+        commands.iter().filter_map(id).collect()
+    }
+
+    /// A host whose context `c` was discarded.
+    fn discarded_host() -> Host {
+        let mut host = crate::activity::tests::started_host(true);
+        host.session_mut(APPLET).expect("session").active = Some("a".into());
+        host.hold(APPLET, "b", Some(ActivityLevel::Running), 0);
+        assert_eq!(host.discard_idle(1_000), 1);
+        host
+    }
+
+    #[test]
+    fn the_page_the_applet_shows_is_restored() {
+        let mut host = discarded_host();
+        let commands = foreground_call(&mut host, "context.active", json!({ "id": "c" }));
+        assert_eq!(restored(&commands), ["c"]);
+        assert!(!host.discarded(APPLET, "c"));
+        assert_eq!(host.session(APPLET).and_then(|s| s.active.clone()), Some("c".into()));
+        assert!(discarded_views(&commands).is_empty());
+    }
+
+    #[test]
+    fn a_page_call_restores_a_discarded_page() {
+        let mut host = discarded_host();
+        let params = json!({ "context": "c", "generation": 1, "op": "read" });
+        assert_eq!(restored(&foreground_call(&mut host, "page.call", params)), ["c"]);
+    }
+
+    #[test]
+    fn a_discarded_page_navigated_elsewhere_is_restored_then_loads() {
+        let mut host = discarded_host();
+        let commands = foreground_call(&mut host, "context.navigate", json!({ "id": "c", "url": "https://example.com/post/1" }));
+        assert_eq!(restored(&commands), ["c"]);
+        let loads = commands.iter().any(|c| matches!(c, ShellCommand::LoadUrl { url, same_document: false, .. } if url == "https://example.com/post/1"));
+        assert!(loads, "the restored page loads the new URL as a new document");
+    }
+
+    #[test]
+    fn a_hold_or_a_watch_leaves_a_discarded_page_discarded() {
+        let mut host = discarded_host();
+        let starts = |commands: &[ShellCommand]| restored(commands).len() + crate::activity::tests::created(commands).len();
+        assert_eq!(starts(&foreground_call(&mut host, "context.hold", json!({ "id": "c", "level": "running" }))), 0);
+        let subscribe = json!({ "context": "c", "id": "w", "spec": { "list": "rows" } });
+        assert_eq!(starts(&foreground_call(&mut host, "watch.subscribe", subscribe)), 0);
+        assert!(host.discarded(APPLET, "c"));
+    }
+
+    #[test]
+    fn context_active_is_unknown_where_pages_are_never_discarded() {
+        let mut host = live_host();
+        host.limits.discard = false;
+        let foreground = ViewRef { applet_id: APPLET.into(), role: Role::Foreground };
+        let outcome = host.call(&foreground, "foreground", 1, "context.active", json!({ "id": "a" }), 1_000);
+        assert!(matches!(outcome, Outcome::Now(Err(ErrorBody { code: ErrorCode::UnknownMethod, .. }))));
     }
 
     #[test]

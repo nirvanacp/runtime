@@ -30,6 +30,7 @@ const LIVE_APPLETS_MAX: usize = 3;
 /// only `TRIM_MEMORY_UI_HIDDEN` (20) and `TRIM_MEMORY_BACKGROUND`, so there `SUSPEND_RETIRE_MS`
 /// alone retires suspended applets.
 const TRIM_MEMORY_RUNNING_LOW: u32 = 10;
+const TRIM_MEMORY_RUNNING_CRITICAL: u32 = 15;
 const TRIM_MEMORY_UI_HIDDEN: u32 = 20;
 const TRIM_MEMORY_MODERATE: u32 = 60;
 const TRIM_MEMORY_COMPLETE: u32 = 80;
@@ -674,8 +675,9 @@ impl Host {
     }
 
     /// Frees memory in steps, each from a level up: (1) the shell drops its caches at every level
-    /// from `RUNNING_LOW` but `UI_HIDDEN`; (2) from `MODERATE`, every suspended applet but the last
-    /// used retires to its resume target; (3) at `COMPLETE` the last used one does too, if it is
+    /// from `RUNNING_LOW` but `UI_HIDDEN`; (2) at `RUNNING_CRITICAL` and from `MODERATE`, every idle
+    /// covered page is discarded; (3) from `MODERATE`, every suspended applet but the last used
+    /// retires to its resume target; (4) at `COMPLETE` the last used one does too, if it is
     /// suspended. The last used applet is the resumed one, else the one suspended last. A resumed
     /// applet never retires.
     pub(crate) fn trim_memory(&mut self, level: u32) {
@@ -684,7 +686,10 @@ impl Host {
         }
         let live: Vec<String> = self.contexts.sessions.keys().cloned().collect();
         self.out.push(ShellCommand::TrimCaches);
-        let discarded = 0;
+        let discarded = match level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE {
+            true => self.discard_idle(mono_ms()),
+            false => 0,
+        };
         let mut retired = 0;
         if level >= TRIM_MEMORY_MODERATE {
             let sessions = &self.contexts.sessions;

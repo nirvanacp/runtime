@@ -33,12 +33,20 @@ pub struct ContextView {
     pub hold: Option<(ActivityLevel, u64)>,
     /// The `view` of the page's last watch message, for the messages the host sends in its name.
     pub last_view: Option<Value>,
+    /// The host discarded the view to free memory; `level` is None. Cleared by `start_context`,
+    /// which restores the view.
+    pub discarded: bool,
 }
 
 impl ContextView {
     /// Whether the shell has this context's view. The others start once the first one's page commits.
     pub fn started(&self) -> bool {
         self.level.is_some()
+    }
+
+    /// The context waits for its turn to start: it has no view, and was not discarded.
+    pub fn waiting(&self) -> bool {
+        !self.started() && !self.discarded
     }
 }
 
@@ -58,6 +66,7 @@ impl ContextView {
             busy_tail_ms: 0,
             hold: None,
             last_view: None,
+            discarded: false,
         }
     }
 }
@@ -163,6 +172,10 @@ pub struct Session {
     /// Watch messages held for the foreground while the applet is suspended, by context id and
     /// watch id; delivered before anything else reaches it.
     pub held: BTreeMap<(String, String), HeldEmits>,
+    /// The context the foreground shows now (`context.active`); it is never discarded.
+    pub active: Option<String>,
+    /// The current foreground's hello declared `client.discard`: it follows `context.discarded`.
+    pub discard: bool,
 }
 
 /// One watch's messages held for a suspended applet's foreground. A snapshot replaces what came
@@ -236,6 +249,8 @@ impl Session {
             subscriptions: BTreeMap::new(),
             next_subscription: 0,
             held: BTreeMap::new(),
+            active: None,
+            discard: false,
         }
     }
 

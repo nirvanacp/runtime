@@ -108,6 +108,8 @@ final class Shell implements Views.Listener, Ui.Actions {
     private final Notices notices;
     private final Settings settings;
     private final Map<String, Views.Page> pages = new HashMap<>();
+    /** The saved history of each discarded context page, by view, until the host restores the page. */
+    private final Map<String, Object> discarded = new HashMap<>();
     /** The applet UI's user actions, the tap that allows them, and its picked files. */
     private final UserActions actions;
     /** Hidden pages' open JavaScript dialogs by token, until answered or closed. */
@@ -285,6 +287,25 @@ final class Shell implements Views.Listener, Ui.Actions {
     }
 
     void createView(JSONObject ref, String url, JSONArray origins, String startScript) throws JSONException {
+        discarded.remove(key(ref));
+        openView(ref, url, origins, startScript, null);
+    }
+
+    /** The host discarded the context's page to free memory: the view goes, its history stays here. */
+    void discardView(JSONObject ref) {
+        Views.Page page = pages.get(key(ref));
+        if (page == null) return;
+        Object state = page.tab.saveState();
+        destroyView(ref);
+        if (state != null) discarded.put(key(ref), state);
+    }
+
+    /** Opens a discarded context's page again at its saved history, or at `url` when none was saved. */
+    void restoreView(JSONObject ref, String url, JSONArray origins, String startScript) throws JSONException {
+        openView(ref, url, origins, startScript, discarded.remove(key(ref)));
+    }
+
+    private void openView(JSONObject ref, String url, JSONArray origins, String startScript, Object state) throws JSONException {
         destroyView(ref);
         // The foreground is Genesis's own page in its own profile and renderer; only websites change sign-in.
         SiteData site = "foreground".equals(ref.optString("role")) ? uiSites() : sitesFor(ref.optString("appletId"));
@@ -301,7 +322,8 @@ final class Shell implements Views.Listener, Ui.Actions {
         } else {
             sources.addView(page.tab.view(), new FrameLayout.LayoutParams(-1, -1));
         }
-        page.tab.load(url);
+        if (state != null) page.tab.restore(state, url);
+        else page.tab.load(url);
     }
 
     void destroyView(JSONObject ref) {
@@ -1017,6 +1039,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         for (Views.Page page : pages.values()) closeDialogs(page);
         for (Views.Page page : pages.values()) page.destroy();
         pages.clear();
+        discarded.clear();
     }
 
     // -----------------------------------------------------------------------------------------

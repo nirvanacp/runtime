@@ -172,6 +172,14 @@ final class GeckoPage implements WebsitePage {
         whenReady(() -> session.loadUri(url));
     }
 
+    @Override public Object saveState() { return saved; }
+
+    @Override public void restore(Object state, String url) {
+        routing++;
+        if (state instanceof GeckoSession.SessionState) whenReady(() -> session.restoreState((GeckoSession.SessionState) state));
+        else whenReady(() -> session.loadUri(url));
+    }
+
     @Override public void replace(String url) {
         routing++;
         whenReady(() -> {

@@ -20,6 +20,12 @@ interface WebsitePage {
 
     void load(String url);
 
+    /** The page's history in a form `restore` takes, kept when the page is discarded; null when there is none. */
+    Object saveState();
+
+    /** Opens a new page at `state` from `saveState`, keeping its history, or loads `url` when the state does not apply. */
+    void restore(Object state, String url);
+
     /** Swaps the current history entry for `url`, falling back to a load when the page can't. */
     void replace(String url);
 
