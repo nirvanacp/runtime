@@ -210,13 +210,15 @@ impl Host {
     }
 
     /// Discards every idle covered context page of every live applet whose foreground follows
-    /// `context.discarded`, to free memory. Returns how many it discarded.
+    /// `context.discarded` and has named the page it shows with `context.active`, to free memory.
+    /// A foreground that never names one may show any page, so none of its pages goes. Returns how
+    /// many it discarded.
     pub fn discard_idle(&mut self, now: u64) -> usize {
         if !self.limits.discard {
             return 0;
         }
         let mut idle = Vec::new();
-        for session in self.contexts.sessions.values().filter(|s| s.discard) {
+        for session in self.contexts.sessions.values().filter(|s| s.discard && s.active.is_some()) {
             let ids = session.contexts.iter().filter(|(id, context)| discardable(session, id, context, now));
             idle.extend(ids.map(|(id, _)| (session.applet_id.clone(), id.clone())));
         }
@@ -465,8 +467,11 @@ pub(crate) mod tests {
     #[test]
     fn pages_are_discarded_only_for_a_foreground_that_follows_it() {
         let mut host = started_host(false);
+        host.session_mut(APPLET).expect("session").active = Some("a".into());
         assert_eq!(host.discard_idle(1_000), 0);
         let mut host = started_host(true);
+        assert_eq!(host.discard_idle(1_000), 0, "a foreground that never named the page it shows keeps every page");
+        host.session_mut(APPLET).expect("session").active = Some("a".into());
         host.limits.discard = false;
         assert_eq!(host.discard_idle(1_000), 0);
         assert!(discarded_views(&host.out).is_empty());
@@ -475,9 +480,11 @@ pub(crate) mod tests {
     #[test]
     fn a_critical_trim_discards_idle_pages() {
         let mut host = started_host(true);
+        host.session_mut(APPLET).expect("session").active = Some("a".into());
         let commands = host.dispatch(ShellEvent::TrimMemory { level: 15 }).expect("dispatch");
-        assert_eq!(discarded_views(&commands), ["a", "b", "c"]);
+        assert_eq!(discarded_views(&commands), ["b", "c"]);
         let mut host = started_host(true);
+        host.session_mut(APPLET).expect("session").active = Some("a".into());
         let commands = host.dispatch(ShellEvent::TrimMemory { level: 10 }).expect("dispatch");
         assert!(discarded_views(&commands).is_empty(), "a low trim keeps the pages");
     }
