@@ -17,6 +17,10 @@ final class GenesisRuntime implements NativeBridge.StorageResults {
     private static final long TICK_MS = 1000;
     private static final long BUNDLE_MAX_BYTES = 64L * 1024 * 1024;
     private static final long COOKIE_MAX_BYTES = 4L * 1024 * 1024;
+    /** The host's `LOW_DEVICE_MEMORY`: a phone with this much memory or less is a low device. */
+    private static final long LOW_DEVICE_MEMORY = 4L << 30;
+    /** The phone's total memory in bytes, read once; 0 when it cannot be read. */
+    private static long totalMemory = -1;
 
     final Application app;
     final Handler main = new Handler(Looper.getMainLooper());
@@ -95,6 +99,25 @@ final class GenesisRuntime implements NativeBridge.StorageResults {
 
     boolean attached() { return attached; }
 
+    /** The phone's total memory in bytes, the figure the host picks its device class from; 0 when unknown. */
+    static long totalMemory(android.content.Context context) {
+        if (totalMemory >= 0) return totalMemory;
+        android.app.ActivityManager activities = context.getSystemService(android.app.ActivityManager.class);
+        totalMemory = 0;
+        if (activities != null) {
+            android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+            activities.getMemoryInfo(memory);
+            totalMemory = memory.totalMem;
+        }
+        return totalMemory;
+    }
+
+    /** Whether the phone is a low device, as the host decides it: its memory is known and 4 GB or less. */
+    static boolean lowDevice(android.content.Context context) {
+        long memory = totalMemory(context);
+        return memory > 0 && memory <= LOW_DEVICE_MEMORY;
+    }
+
     /**
      * The app, WebView and phone, for the first line of a debug log, and the phone's total memory,
      * from which the host picks its device class. A value that cannot be read is left out.
@@ -102,12 +125,8 @@ final class GenesisRuntime implements NativeBridge.StorageResults {
     private JSONObject device() throws JSONException {
         JSONObject device = new JSONObject().put("model", android.os.Build.MODEL).put("androidRelease", android.os.Build.VERSION.RELEASE)
             .put("sdk", android.os.Build.VERSION.SDK_INT);
-        android.app.ActivityManager activities = app.getSystemService(android.app.ActivityManager.class);
-        if (activities != null) {
-            android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
-            activities.getMemoryInfo(memory);
-            device.put("totalMemory", memory.totalMem);
-        }
+        long memory = totalMemory(app);
+        if (memory > 0) device.put("totalMemory", memory);
         try {
             android.content.pm.PackageInfo info = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
             device.put("appVersion", info.versionName).put("appCode", androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info));

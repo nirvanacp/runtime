@@ -227,13 +227,14 @@ final class Router {
     }
 
     /**
-     * Drops what the shell can rebuild: the decoded icons, the GeckoView primer and WebView's
-     * in-memory resource cache, which every WebView of the app shares, so one live page clears
-     * it. GeckoView answers Android's memory callbacks itself.
+     * Drops what the shell can rebuild: the decoded icons, the GeckoView primer, the WebView kept
+     * ready for the next applet and WebView's in-memory resource cache, which every WebView of the
+     * app shares, so one live page clears it. GeckoView answers Android's memory callbacks itself.
      */
     private void trimCaches() {
         AppletIcons.trimMemory();
         GeckoEngine.closePrimer();
+        WarmUi.drop();
         for (Shell shell : windows()) if (shell.trimWebCache()) return;
     }
 

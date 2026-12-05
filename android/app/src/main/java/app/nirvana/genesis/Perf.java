@@ -18,6 +18,8 @@ import java.util.Map;
  * webview_startup: off starts the WebView engine on the main thread at its first use, instead of
  *             on a background thread when the first window opens.
  * store:      off makes the host keep no cached watch values; live values arrive as before.
+ * warm_ui:    off keeps no WebView ready for the next applet's screens (`WarmUi`); each
+ *             applet open builds its own, as on low devices.
  */
 final class Perf {
     private Perf() {}
@@ -51,6 +53,8 @@ final class Perf {
     static boolean webViewStartUpOff() { return "off".equals(get("webview_startup")); }
 
     static boolean storeOff() { return "off".equals(get("store")); }
+
+    static boolean warmUiOff() { return "off".equals(get("warm_ui")); }
 
     static void log(String message) { Log.i(TAG, SystemClock.uptimeMillis() + " " + message); }
 }

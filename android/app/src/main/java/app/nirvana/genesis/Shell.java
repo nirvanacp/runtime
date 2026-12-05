@@ -313,7 +313,8 @@ final class Shell implements Views.Listener, Ui.Actions {
         pages.put(key(ref), page);
         if (DebugLog.any) {
             DebugLog.log(ref.optString("appletId"), "view.create", "role", ref.optString("role"), "profile", site.profile,
-                "engine", page.tab instanceof GeckoPage ? GeckoEngine.ID : WebViewSites.ENGINE);
+                "engine", page.tab instanceof GeckoPage ? GeckoEngine.ID : WebViewSites.ENGINE,
+                "warm", page.tab instanceof WebViewPage && ((WebViewPage) page.tab).warm);
         }
         if (page.isForeground()) {
             foregroundReady = false;

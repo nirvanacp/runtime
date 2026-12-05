@@ -156,6 +156,8 @@ final class WebViewPage implements WebsitePage {
     final WebView web;
     /** True for a website context or popup; false for the applet's foreground. */
     private final boolean website;
+    /** The foreground took the WebView `WarmUi` kept ready. */
+    final boolean warm;
     private JavaScriptReplyProxy reply;
     private ScriptHandler script;
     /** The last navigation the AndroidX listener reported committed; it precedes doUpdateVisitedHistory. */
@@ -186,9 +188,16 @@ final class WebViewPage implements WebsitePage {
         this.page = page;
         this.assets = assets;
         website = !page.isForeground();
-        web = new WebView(activity);
-        // A WebView page always runs in a WebView profile.
-        WebsiteSettings.apply(web, website, (WebViewSites) page.site);
+        // A WebView page always runs in a WebView profile. A foreground takes the WebView kept
+        // ready for it when there is one, already in its profile and with its settings.
+        WebView ready = website ? null : WarmUi.take(activity, (WebViewSites) page.site);
+        warm = ready != null;
+        if (ready != null) {
+            web = ready;
+        } else {
+            web = new WebView(activity);
+            WebsiteSettings.apply(web, website, (WebViewSites) page.site);
+        }
     }
 
     /** A foreground or context view. The bridge listener and start script apply on the page's origins only. */
