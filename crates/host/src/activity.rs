@@ -276,11 +276,18 @@ impl Host {
     /// Starts the next waiting context that is not lazy, in manifest order, of each applet in
     /// front whose turn has come; none for `EAGER_TRIM_PAUSE_MS` after a memory trim.
     pub fn start_due_contexts(&mut self, now: u64) {
-        if now < self.eager_paused_until_ms {
-            return;
-        }
         let due = |s: &Session| next_start(s).filter(|(at, _)| s.suspended_at_ms.is_none() && *at <= now).map(|(_, reason)| (s.applet_id.clone(), reason));
         let applets: Vec<(String, EagerReason)> = self.contexts.sessions.values().filter_map(due).collect();
+        if now < self.eager_paused_until_ms {
+            // Once per applet and pause: the check runs on every event.
+            for (applet_id, reason) in applets {
+                if debug_log::on(&applet_id) && self.eager_skips_logged.insert(applet_id.clone()) {
+                    let data = json!({ "reason": reason.as_str(), "pausedMs": self.eager_paused_until_ms - now });
+                    debug_log::host(&applet_id, "context.startSkipped", data);
+                }
+            }
+            return;
+        }
         for (applet_id, reason) in applets {
             let next = self.active_manifest(&applet_id).and_then(|(_, manifest)| {
                 let session = self.session(&applet_id)?;

@@ -74,6 +74,8 @@ pub struct Host {
     /// No waiting context starts before this (`mono_ms`): a memory trim came less than
     /// `EAGER_TRIM_PAUSE_MS` ago.
     pub eager_paused_until_ms: u64,
+    /// Applets whose start the current pause put off, logged once each.
+    pub eager_skips_logged: HashSet<String>,
     /// Watch streams (applet, context, stream) whose message the store missed, until a snapshot
     /// reaches it again.
     pub store_dirty: HashSet<(String, String, String)>,
@@ -708,7 +710,12 @@ impl Host {
         let live: Vec<String> = self.contexts.sessions.keys().cloned().collect();
         // A page started now would add to the pressure; the ones due start once it has passed.
         if matches!(level, TRIM_MEMORY_RUNNING_LOW | TRIM_MEMORY_RUNNING_CRITICAL) {
-            self.eager_paused_until_ms = mono_ms() + crate::activity::EAGER_TRIM_PAUSE_MS;
+            let pause_ms = crate::activity::EAGER_TRIM_PAUSE_MS;
+            self.eager_paused_until_ms = mono_ms() + pause_ms;
+            self.eager_skips_logged.clear();
+            for applet_id in live.iter().filter(|id| debug_log::on(id)) {
+                debug_log::host(applet_id, "context.startsPaused", json!({ "level": level, "ms": pause_ms, "until": now_ms() + pause_ms }));
+            }
         }
         self.out.push(ShellCommand::TrimCaches);
         let discarded = match level {
