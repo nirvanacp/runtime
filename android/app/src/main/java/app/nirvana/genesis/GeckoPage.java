@@ -394,6 +394,7 @@ final class GeckoPage implements WebsitePage {
      */
     private void killed() {
         if (destroyed) return;
+        if (DebugLog.any) DebugLog.log(page.ref.optString("appletId"), "view.killed", "role", page.ref.optString("role"));
         long now = android.os.SystemClock.elapsedRealtime();
         kills.addLast(now);
         while (now - kills.peekFirst() > KILL_WINDOW_MS) kills.removeFirst();
@@ -413,6 +414,7 @@ final class GeckoPage implements WebsitePage {
      */
     private void revive() {
         if (!killed || destroyed) return;
+        if (DebugLog.any) DebugLog.log(page.ref.optString("appletId"), "view.revive", "role", page.ref.optString("role"));
         killed = false;
         view.releaseSession();
         if (!session.isOpen()) session.open(GeckoEngine.runtime(activity));
