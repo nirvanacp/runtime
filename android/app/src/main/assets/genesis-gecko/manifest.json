@@ -2,11 +2,10 @@
   "manifest_version": 2,
   "name": "Genesis",
   "version": "1.0",
-  "description": "Gives a Genesis page agent the bridge it has in WebView, and keeps covered pages light.",
+  "description": "Gives a Genesis page agent the bridge it has in WebView.",
   "browser_specific_settings": { "gecko": { "id": "gecko@genesis.nirvana.app" } },
-  "background": { "scripts": ["background.js"] },
   "content_scripts": [
     { "matches": ["http://*/*", "https://*/*"], "js": ["bridge.js"], "run_at": "document_start", "all_frames": false }
   ],
-  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons", "webRequest", "webRequestBlocking", "http://*/*", "https://*/*"]
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"]
 }

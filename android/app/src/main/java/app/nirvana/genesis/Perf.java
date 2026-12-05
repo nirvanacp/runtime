@@ -14,7 +14,7 @@ import java.util.Map;
  *             an applet's screens get their first watch value (`android/tools/bench.mjs` cold reads it).
  * activity:   off keeps every covered website awake, as before the host chose activity levels.
  * ui_profile: off keeps the applet's screens in the websites' WebView profile and renderer.
- * light:      off lets covered websites load images, media and fonts, as before light pages.
+ * light:      off lets covered websites load images, as before light pages.
  * webview_startup: off starts the WebView engine on the main thread at its first use, instead of
  *             on a background thread when the first window opens.
  * store:      off makes the host keep no cached watch values; live values arrive as before.

@@ -38,13 +38,6 @@
           port.postMessage({ type: "followed", id: message.id, found: link > 0, taken: link === 2 });
         }
         return;
-      case "light":
-        // background.js keeps the tab light, across its documents, until the shell lifts it, and
-        // answers with what the tab blocked since its last report: counts by type, never URLs.
-        browser.runtime.sendMessage({ type: "light", on: Boolean(message.on) }).then(counts => {
-          if (counts && Object.keys(counts).length) port.postMessage({ type: "blocked", counts });
-        }, () => {});
-        return;
       case "route":
         route(message.url, message.replace, message.waitMs).then(result =>
           port.postMessage({ type: "routed", id: message.id, pushed: result.pushed, answered: result.answered }));

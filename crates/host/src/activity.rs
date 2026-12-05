@@ -206,10 +206,9 @@ impl Host {
         true
     }
 
-    /// A covered context is light: it skips the downloads nobody sees, images in WebView, and
-    /// images, media, fonts and telemetry in GeckoView. Reveal lifts it before the shell shows
-    /// the page, and covering sets it again. Only for a started context, and never with the
-    /// `light` switch off.
+    /// A covered context is light: it skips image downloads nobody sees. Reveal lifts it before
+    /// the shell shows the page, and covering sets it again. Only for a started context, and
+    /// never with the `light` switch off. GeckoView has no such setting; its shell ignores it.
     pub fn set_light(&mut self, applet_id: &str, context_id: &str, on: bool) {
         if self.light_off || self.session(applet_id).and_then(|s| s.contexts.get(context_id)).is_none_or(|c| !c.started()) {
             return;

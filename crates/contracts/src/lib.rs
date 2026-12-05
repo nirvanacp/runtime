@@ -139,7 +139,7 @@ pub enum ShellEvent {
         /// Every covered context stays awake, as before contexts rested. For comparing and debugging.
         #[serde(default)]
         activity_off: bool,
-        /// Covered websites load images, media and fonts too, as before light pages. For comparing and debugging.
+        /// Covered websites load images too, as before light pages. For comparing and debugging.
         #[serde(default)]
         light_off: bool,
         /// The host keeps no cached watch values. For comparing and debugging.

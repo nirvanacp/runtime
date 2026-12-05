@@ -133,7 +133,7 @@ interface WebsitePage {
      */
     void setActivity(String level);
 
-    /** A covered page skips image downloads, and in GeckoView media and fonts too (true), or loads them again (false). */
+    /** A covered page skips image downloads (true) or loads them again (false). */
     void setLight(boolean on);
 
     /** The system font size or appearance changed while the page lives. */
