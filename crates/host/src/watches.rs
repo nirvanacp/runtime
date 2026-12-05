@@ -150,7 +150,8 @@ impl Host {
     /// not: the page may not have rendered yet, so the store's answer still reaches the
     /// foreground, which holds it as it holds a kept value that came first. One the store's queue
     /// cannot take drops the stream's value there and asks the page for a fresh snapshot. A live
-    /// message may end the turn of the context before the next waiting one (`watch_live`).
+    /// message may end the turn of the context before the next waiting one (`watch_live`); one
+    /// that read nothing may bring that end forward (`watch_read_empty`).
     #[allow(clippy::too_many_arguments)]
     pub fn watch_emitted(&mut self, applet_id: &str, context: &str, stream: &str, kind: EmitKind, seq: u64, view: &Value, url: &str, read_nothing: bool, data: &[u8]) {
         let Some(session) = self.contexts.sessions.get_mut(applet_id) else { return };
@@ -160,6 +161,8 @@ impl Host {
         let (spec, persist) = (subscription.fingerprint, subscription.persist);
         if live {
             self.watch_live(applet_id, context, crate::host::mono_ms());
+        } else if kind == EmitKind::Snapshot {
+            self.watch_read_empty(applet_id, context);
         }
         if self.store_off {
             return;
