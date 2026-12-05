@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Bundle;
 import android.security.KeyChain;
 import android.view.View;
 import android.webkit.ClientCertRequest;
@@ -51,19 +52,20 @@ final class WebViewPage implements WebsitePage {
     /**
      * Offers a navigation to the page as a click on its own link to the URL. A single-page website
      * takes the click and routes inside the document, so its state, such as playing audio, stays.
-     * Answers true when the page's script prevented the click's default, or stopped the click before
+     * Answers 2 when the page's script prevented the click's default, or stopped the click before
      * the window, which leaves the page to route or follow the link itself. Otherwise the click is
-     * cancelled before the link moves, and the shell loads the URL itself.
+     * cancelled before the link moves, and the shell loads the URL itself: 1 when the page has the
+     * link, 0 when it has none.
      */
     private static final String FOLLOW_LINK = """
         (function (target) {
           try {
             var url = new URL(target);
-            if (url.origin !== location.origin) return false;
+            if (url.origin !== location.origin) return 0;
             var link = Array.prototype.find.call(document.querySelectorAll("a[href]"), function (a) {
               return a.href === url.href && (!a.target || a.target === "_self") && !a.hasAttribute("download");
             });
-            if (!link) return false;
+            if (!link) return 0;
             var taken = false;
             var reached = false;
             var last = function (event) {
@@ -77,11 +79,59 @@ final class WebViewPage implements WebsitePage {
             } finally {
               removeEventListener("click", last);
             }
-            return !reached || taken;
+            return !reached || taken ? 2 : 1;
           } catch (error) {
-            return false;
+            return 0;
           }
         })""";
+
+    /**
+     * The history step of `route`, in the page. Pushes (or replaces) the entry, tells the site with
+     * a `popstate` event and watches for a node added or removed under `<html>`; `ROUTE_ANSWER`
+     * reads the result later. Answers 0 for another origin or an error before the entry changed,
+     * 1 when it changed, 2 when the page is already at the URL, 3 for an error after the change.
+     */
+    private static final String ROUTE = """
+        (function (target, replace) {
+          var key = Symbol.for("genesis.route");
+          var changed = false;
+          try {
+            var url = new URL(target);
+            if (url.origin !== location.origin) return 0;
+            if (url.href === location.href) return 2;
+            var last = window[key];
+            if (last) last.observer.disconnect();
+            var state = { origin: url.origin, changed: false, observer: null };
+            state.observer = new MutationObserver(function (records) {
+              for (var i = 0; i < records.length; i++) {
+                if (records[i].addedNodes.length || records[i].removedNodes.length) {
+                  state.changed = true;
+                  state.observer.disconnect();
+                  return;
+                }
+              }
+            });
+            Object.defineProperty(window, key, { value: state, configurable: true });
+            state.observer.observe(document.documentElement, { childList: true, subtree: true });
+            history[replace ? "replaceState" : "pushState"](null, "", url.href);
+            changed = true;
+            dispatchEvent(new PopStateEvent("popstate", { state: null }));
+            return 1;
+          } catch (error) {
+            return changed ? 3 : 0;
+          }
+        })""";
+
+    /** Whether the site answered the `ROUTE` step: a node changed and the document is on the target's origin. */
+    private static final String ROUTE_ANSWER = """
+        (function () {
+          var key = Symbol.for("genesis.route");
+          var state = window[key];
+          if (!state) return false;
+          state.observer.disconnect();
+          delete window[key];
+          return state.changed && location.origin === state.origin;
+        })()""";
 
     private final Activity activity;
     private final Views.Listener listener;
@@ -108,7 +158,13 @@ final class WebViewPage implements WebsitePage {
     private String lastUrl;
     /** Counts navigation starts and commits, so a fallback can see whether anything moved. */
     private int moves;
+    /** The id of the latest `route`; a step of an earlier one, or one a later load, move or reload overtook, stops. */
+    private int routing;
+    /** Counts documents started, so a `route` step can see that the site answered with a load of its own. */
+    private int documents;
     private boolean destroyed;
+    /** Actions waiting for the page `restore` opened from saved state to commit; null when none waits. */
+    private java.util.List<Runnable> restoring;
     /** The level last applied; a new page is awake. */
     private String level = "awake";
     /** The page skips images while covered. */
@@ -181,9 +237,38 @@ final class WebViewPage implements WebsitePage {
 
     @Override public String url() { return web.getUrl(); }
 
-    @Override public void load(String url) { web.loadUrl(url); }
+    @Override public void load(String url) {
+        routing++;
+        web.loadUrl(url);
+    }
+
+    @Override public Object saveState() {
+        Bundle state = new Bundle();
+        return web.saveState(state) == null ? null : state;
+    }
+
+    @Override public void restore(Object state, String url) {
+        routing++;
+        if (!(state instanceof Bundle) || web.restoreState((Bundle) state) == null) { web.loadUrl(url); return; }
+        restoring = new java.util.ArrayList<>();
+        web.postDelayed(this::restored, RESTORE_WAIT_MS);
+    }
+
+    @Override public void afterRestore(Runnable action) {
+        if (restoring != null) restoring.add(action);
+        else if (!destroyed) action.run();
+    }
+
+    /** The restored page committed, or waited long enough: the actions sent meanwhile run in order. */
+    private void restored() {
+        java.util.List<Runnable> actions = restoring;
+        restoring = null;
+        if (actions == null || destroyed) return;
+        for (Runnable action : actions) action.run();
+    }
 
     @Override public void replace(String url) {
+        routing++;
         String replace = "(location.replace(" + JSONObject.quote(url) + "), true)";
         web.evaluateJavascript(replace, result -> {
             if (!destroyed && !"true".equals(result)) web.loadUrl(url);
@@ -195,14 +280,72 @@ final class WebViewPage implements WebsitePage {
      * callback, the URL loads as before. The time counts from the callback, as in go().
      */
     @Override public void followLink(String url) {
+        routing++;
         int before = moves;
         web.evaluateJavascript(FOLLOW_LINK + "(" + JSONObject.quote(url) + ")", result -> {
             if (destroyed) return;
-            if (!"true".equals(result)) { web.loadUrl(url); return; }
+            if (!"2".equals(result)) { web.loadUrl(url); return; }
             web.postDelayed(() -> {
                 if (!destroyed && moves == before) web.loadUrl(url);
             }, LINK_FALLBACK_MS);
         });
+    }
+
+    /** Each step waits ROUTE_ANSWER_MS from its script's callback, as followLink and go() count. */
+    @Override public void route(String url, boolean replace) {
+        int id = ++routing;
+        int docs = documents;
+        if (replace) { routeHistory(id, url, true, docs); return; }
+        int before = moves;
+        long started = android.os.SystemClock.uptimeMillis();
+        web.evaluateJavascript(FOLLOW_LINK + "(" + JSONObject.quote(url) + ")", result -> {
+            if (destroyed || id != routing) return;
+            boolean found = "1".equals(result) || "2".equals(result);
+            if (!"2".equals(result)) {
+                WebsitePage.logLink(page, found, false, false, started);
+                routeHistory(id, url, false, docs);
+                return;
+            }
+            web.postDelayed(() -> {
+                if (destroyed || id != routing) return;
+                boolean moved = moves != before;
+                WebsitePage.logLink(page, true, true, moved, started);
+                if (!moved) routeHistory(id, url, false, docs);
+            }, ROUTE_ANSWER_MS);
+        });
+    }
+
+    /**
+     * A document the site started since `route` began (`docs`) is its answer: the check would run in
+     * that document, or in the old one mid-unload, and a fallback load would land on top of it.
+     */
+    private void routeHistory(int id, String url, boolean replace, int docs) {
+        long started = android.os.SystemClock.uptimeMillis();
+        web.evaluateJavascript(ROUTE + "(" + JSONObject.quote(url) + ", " + replace + ")", result -> {
+            if (destroyed || id != routing) return;
+            if ("2".equals(result) || documents != docs) { WebsitePage.logRoute(page, "history", true, started); return; }
+            if (!"1".equals(result)) {
+                WebsitePage.logRoute(page, "history", false, started);
+                routeLoad(url, replace, "3".equals(result));
+                return;
+            }
+            web.postDelayed(() -> {
+                if (destroyed || id != routing) return;
+                web.evaluateJavascript(ROUTE_ANSWER, answer -> {
+                    if (destroyed || id != routing) return;
+                    boolean answered = "true".equals(answer) || documents != docs;
+                    WebsitePage.logRoute(page, "history", answered, started);
+                    if (!answered) routeLoad(url, replace, true);
+                });
+            }, ROUTE_ANSWER_MS);
+        });
+    }
+
+    /** The last step of `route`: a load that replaces the entry the history step made, if it made one. */
+    private void routeLoad(String url, boolean replace, boolean changed) {
+        WebsitePage.logRoute(page, "load", false, android.os.SystemClock.uptimeMillis());
+        if (changed || replace) replace(url);
+        else load(url);
     }
 
     /**
@@ -213,6 +356,7 @@ final class WebViewPage implements WebsitePage {
      * page that cannot move.
      */
     @Override public void go(int delta, Runnable unmoved) {
+        routing++;
         int before = moves;
         web.evaluateJavascript("history.go(" + delta + ")", ran -> web.postDelayed(() -> {
             if (destroyed || moves != before) return;
@@ -221,7 +365,10 @@ final class WebViewPage implements WebsitePage {
         }, HISTORY_FALLBACK_MS));
     }
 
-    @Override public void reload() { web.reload(); }
+    @Override public void reload() {
+        routing++;
+        web.reload();
+    }
 
     @Override public History history() {
         WebBackForwardList list = web.copyBackForwardList();
@@ -232,7 +379,10 @@ final class WebViewPage implements WebsitePage {
 
     @Override public boolean canGoBack() { return web.canGoBack(); }
 
-    @Override public void goBack() { web.goBack(); }
+    @Override public void goBack() {
+        routing++;
+        web.goBack();
+    }
 
     @SuppressLint("RequiresFeature") // MainActivity checks WEB_MESSAGE_LISTENER before creating any view.
     @Override public void post(String message) {
@@ -279,6 +429,7 @@ final class WebViewPage implements WebsitePage {
 
     @Override public void destroy() {
         destroyed = true;
+        restoring = null;
         if (script != null) script.remove();
         reply = null;
         web.stopLoading();
@@ -357,6 +508,7 @@ final class WebViewPage implements WebsitePage {
             if (!page.isContext()) return;
             startedSinceCommit = true;
             moves++;
+            documents++;
             listener.documentStarted(page, url);
         }
 
@@ -367,6 +519,7 @@ final class WebViewPage implements WebsitePage {
             if (!page.isContext()) return;
             moves++;
             listener.contextNavigated(page, committed());
+            if (restoring != null) web.post(WebViewPage.this::restored);
         }
 
         /** A hidden page can't ask; its server's error page shows, and Reload asks once it is shown. */

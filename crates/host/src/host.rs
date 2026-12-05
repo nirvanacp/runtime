@@ -24,13 +24,20 @@ const SUSPEND_RETIRE_MS: u64 = 600_000;
 const REVEALED_RETIRE_MS: u64 = 600_000;
 /// At most this many applets stay live. Starting another retires the one suspended longest.
 const LIVE_APPLETS_MAX: usize = 3;
-/// `ComponentCallbacks2.TRIM_MEMORY_MODERATE`: the process is in the middle of the background
-/// list, so the system kills it soon. Some phones send `TRIM_MEMORY_BACKGROUND` (40) within a second
-/// of every app switch; retiring then would restart the applet on every return, so suspended
-/// applets wait for `SUSPEND_RETIRE_MS` at that level. Android 14 and later send apps only
-/// `TRIM_MEMORY_UI_HIDDEN` (20) and `TRIM_MEMORY_BACKGROUND`, so there `SUSPEND_RETIRE_MS` alone
-/// retires suspended applets.
+/// `ComponentCallbacks2` levels. Memory pressure frees in steps, as `trim_memory` says. Some phones
+/// send `TRIM_MEMORY_BACKGROUND` (40) within a second of every app switch; discarding or retiring
+/// then would cost every return, so that level only trims caches. Android 14 and later send apps
+/// only `TRIM_MEMORY_UI_HIDDEN` (20) and `TRIM_MEMORY_BACKGROUND`, so there `SUSPEND_RETIRE_MS`
+/// alone retires suspended applets.
+const TRIM_MEMORY_RUNNING_LOW: u32 = 10;
+const TRIM_MEMORY_RUNNING_CRITICAL: u32 = 15;
+const TRIM_MEMORY_UI_HIDDEN: u32 = 20;
 const TRIM_MEMORY_MODERATE: u32 = 60;
+const TRIM_MEMORY_COMPLETE: u32 = 80;
+/// At `TRIM_MEMORY_COMPLETE` the last used applet retires only once suspended this long. Some
+/// phones send that level whenever the app goes idle in the background, a second after a leave;
+/// retiring then would make every return a full start.
+const TRIM_COMPLETE_RETIRE_MS: u64 = 60_000;
 
 #[derive(Default)]
 pub struct Host {
@@ -373,6 +380,7 @@ impl Host {
         let Some(session) = self.session_mut(applet_id) else { return };
         session.suspended_at_ms = Some(now_ms());
         session.kept_logged = false;
+        session.trim_retire = false;
         let limit = Self::retire_limit(session);
         let resume = Self::resume_of(session);
         self.save_resume(applet_id, &resume);
@@ -495,7 +503,7 @@ impl Host {
         };
         if manifest.origins.iter().any(|o| applets::origin_of(o).as_deref() == Some(&origin)) {
             self.begin_load(&view, mono_ms());
-            return self.out.push(ShellCommand::LoadUrl { view, url: url.into(), mode: NavigateMode::Push });
+            return self.out.push(ShellCommand::LoadUrl { view, url: url.into(), mode: NavigateMode::Push, same_document: false });
         }
         let others: Vec<String> = self
             .applets
@@ -572,7 +580,7 @@ impl Host {
         // Every context exists from the start, at the URL its view will load once it starts.
         for context in &manifest.contexts {
             let url = urls.get(&context.id).cloned().unwrap_or_else(|| context.start_url.clone());
-            session.contexts.insert(context.id.clone(), ContextView::at(url));
+            session.contexts.insert(context.id.clone(), ContextView { lazy: context.lazy(), ..ContextView::at(url) });
         }
         if debug_log::on(applet_id) {
             debug_log::host(applet_id, "applet.open", json!({ "revision": revision, "restored": session.restored }));
@@ -649,8 +657,16 @@ impl Host {
     /// servelets until the applet releases the hold, the system asks for memory (`trim_memory`)
     /// or a fourth applet starts (`LIVE_APPLETS_MAX`). The debug log says so once per suspension,
     /// with `applet.kept`.
+    ///
+    /// One the system asked to retire at `TRIM_MEMORY_COMPLETE` retires after
+    /// `TRIM_COMPLETE_RETIRE_MS` suspended, as `trim_memory` says, hold or not.
     fn retire_if_long_suspended(&mut self, applet_id: &str) {
         let Some(session) = self.session_mut(applet_id) else { return };
+        let suspended_for = session.suspended_at_ms.map(|at| now_ms().saturating_sub(at));
+        if session.trim_retire && suspended_for.is_some_and(|ms| ms >= TRIM_COMPLETE_RETIRE_MS) {
+            self.retire_for_resume(applet_id);
+            return;
+        }
         let limit = Self::retire_limit(session);
         let Some(suspended_ms) = session.suspended_at_ms.map(|at| now_ms().saturating_sub(at)).filter(|ms| *ms >= limit) else {
             return;
@@ -671,16 +687,55 @@ impl Host {
         if session.revealed.is_some() { REVEALED_RETIRE_MS } else { SUSPEND_RETIRE_MS }
     }
 
-    /// Under memory pressure in the background, every applet whose window is not resumed retires
-    /// to its resume target, freeing its WebViews and its running servelets.
-    fn trim_memory(&mut self, level: u32) {
-        if level < TRIM_MEMORY_MODERATE {
+    /// Frees memory in steps, each from a level up: (1) the shell drops its caches at every level
+    /// from `RUNNING_LOW` but `UI_HIDDEN`; (2) at `RUNNING_CRITICAL` and from `MODERATE`, every idle
+    /// covered page is discarded; (3) from `MODERATE`, every suspended applet but the last used
+    /// retires to its resume target; (4) at `COMPLETE` the last used one does too, if it is
+    /// suspended, once it has been suspended for `TRIM_COMPLETE_RETIRE_MS`: before that a wake
+    /// retires it then, if it is still suspended. The last used applet is the resumed one, else the
+    /// one suspended last. A resumed applet never retires.
+    pub(crate) fn trim_memory(&mut self, level: u32) {
+        if level < TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN {
             return;
         }
-        let suspended: Vec<String> =
-            self.contexts.sessions.values().filter(|s| s.suspended_at_ms.is_some()).map(|s| s.applet_id.clone()).collect();
-        for applet_id in suspended {
-            self.retire_for_resume(&applet_id);
+        let live: Vec<String> = self.contexts.sessions.keys().cloned().collect();
+        self.out.push(ShellCommand::TrimCaches);
+        let discarded = match level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE {
+            true => self.discard_idle(mono_ms()),
+            false => 0,
+        };
+        let mut retired = 0;
+        if level >= TRIM_MEMORY_MODERATE {
+            let sessions = &self.contexts.sessions;
+            let resumed = self.contexts.resumed_window.clone().filter(|id| sessions.get(id).is_some_and(|s| s.suspended_at_ms.is_none()));
+            let suspended = || sessions.values().filter(|s| s.suspended_at_ms.is_some());
+            let last_used = resumed.or_else(|| suspended().max_by_key(|s| s.suspended_at_ms).map(|s| s.applet_id.clone()));
+            let now = now_ms();
+            let mut later = None;
+            let mut retiring = Vec::new();
+            for session in suspended() {
+                let suspended_for = session.suspended_at_ms.map_or(0, |at| now.saturating_sub(at));
+                let last = last_used.as_deref() == Some(session.applet_id.as_str());
+                if !last || level >= TRIM_MEMORY_COMPLETE && suspended_for >= TRIM_COMPLETE_RETIRE_MS {
+                    retiring.push(session.applet_id.clone());
+                } else if level >= TRIM_MEMORY_COMPLETE {
+                    later = Some((session.applet_id.clone(), TRIM_COMPLETE_RETIRE_MS - suspended_for));
+                }
+            }
+            for applet_id in retiring {
+                self.retire_for_resume(&applet_id);
+                retired += 1;
+            }
+            if let Some((applet_id, delay_ms)) = later
+                && let Some(session) = self.session_mut(&applet_id)
+            {
+                session.trim_retire = true;
+                // The shell's clock stops while no window is in front; this wake retires the applet on time.
+                self.out.push(ShellCommand::Wake { delay_ms });
+            }
+        }
+        for applet_id in live.iter().filter(|id| debug_log::on(id)) {
+            debug_log::host(applet_id, "memory.trim", json!({ "level": level, "discarded": discarded, "retired": retired }));
         }
     }
 
@@ -794,7 +849,8 @@ impl Host {
             (None, true) => self.active_manifest(applet_id).map(|(_, m)| m.contexts.iter().map(|c| c.id.clone()).collect()).unwrap_or_default(),
             (None, false) => Vec::new(),
         };
-        let target = candidates.into_iter().find(|id| session.contexts.get(id).is_some_and(|c| c.can_go_back));
+        // A discarded page keeps its history but has no view to step back in.
+        let target = candidates.into_iter().find(|id| session.contexts.get(id).is_some_and(|c| c.started() && c.can_go_back));
         let Some((id, view)) = target.and_then(|id| self.context_view(applet_id, &id).map(|view| (id, view))) else {
             return self.leave_on_back(applet_id);
         };
@@ -843,6 +899,7 @@ impl Host {
             }
         }
         self.foreground_event(&view.applet_id, "context.started", json!({ "id": id, "url": url }));
+        self.context_committed(&view.applet_id, id, now);
     }
 
     /// A committed navigation. A cross-document one that has not bound yet retires the previous
@@ -875,7 +932,8 @@ impl Host {
             _ => self.documents.next_generation(&view),
         };
         if debug_log::on(&view.applet_id) {
-            let data = json!({ "id": id, "url": debug_log::origin_path(&reported.url), "sameDocument": same_document, "reload": reload });
+            let (origin, path) = debug_log::origin_and_path(&view.applet_id, &reported.url);
+            let data = json!({ "id": id, "origin": origin, "path": path, "sameDocument": same_document, "reload": reload });
             debug_log::host(&view.applet_id, "context.navigated", data);
         }
         self.foreground_event(

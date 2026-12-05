@@ -108,6 +108,8 @@ final class Shell implements Views.Listener, Ui.Actions {
     private final Notices notices;
     private final Settings settings;
     private final Map<String, Views.Page> pages = new HashMap<>();
+    /** The saved history of each discarded context page, by view, until the host restores the page. */
+    private final Map<String, Object> discarded = new HashMap<>();
     /** The applet UI's user actions, the tap that allows them, and its picked files. */
     private final UserActions actions;
     /** Hidden pages' open JavaScript dialogs by token, until answered or closed. */
@@ -285,6 +287,25 @@ final class Shell implements Views.Listener, Ui.Actions {
     }
 
     void createView(JSONObject ref, String url, JSONArray origins, String startScript) throws JSONException {
+        discarded.remove(key(ref));
+        openView(ref, url, origins, startScript, null);
+    }
+
+    /** The host discarded the context's page to free memory: the view goes, its history stays here. */
+    void discardView(JSONObject ref) {
+        Views.Page page = pages.get(key(ref));
+        if (page == null) return;
+        Object state = page.tab.saveState();
+        destroyView(ref);
+        if (state != null) discarded.put(key(ref), state);
+    }
+
+    /** Opens a discarded context's page again at its saved history, or at `url` when none was saved. */
+    void restoreView(JSONObject ref, String url, JSONArray origins, String startScript) throws JSONException {
+        openView(ref, url, origins, startScript, discarded.remove(key(ref)));
+    }
+
+    private void openView(JSONObject ref, String url, JSONArray origins, String startScript, Object state) throws JSONException {
         destroyView(ref);
         // The foreground is Genesis's own page in its own profile and renderer; only websites change sign-in.
         SiteData site = "foreground".equals(ref.optString("role")) ? uiSites() : sitesFor(ref.optString("appletId"));
@@ -301,7 +322,8 @@ final class Shell implements Views.Listener, Ui.Actions {
         } else {
             sources.addView(page.tab.view(), new FrameLayout.LayoutParams(-1, -1));
         }
-        page.tab.load(url);
+        if (state != null) page.tab.restore(state, url);
+        else page.tab.load(url);
     }
 
     void destroyView(JSONObject ref) {
@@ -325,13 +347,17 @@ final class Shell implements Views.Listener, Ui.Actions {
     /**
      * `push` first lets the page follow its own link to the URL, and loads the URL when the page
      * shows no such link or does not take the click. `replace` swaps the current history entry
-     * through the page, falling back to a push when it cannot run script.
+     * through the page, falling back to a push when it cannot run script. `sameDocument` asks the
+     * page to route to the URL itself, falling back to a load; see `WebsitePage.route`.
      */
-    void loadUrl(JSONObject ref, String url, String mode) {
+    void loadUrl(JSONObject ref, String url, String mode, boolean sameDocument) {
         Views.Page page = pages.get(key(ref));
         if (page == null) return;
-        if ("replace".equals(mode)) page.tab.replace(url);
-        else page.tab.followLink(url);
+        page.tab.afterRestore(() -> {
+            if (sameDocument) page.tab.route(url, "replace".equals(mode));
+            else if ("replace".equals(mode)) page.tab.replace(url);
+            else page.tab.followLink(url);
+        });
     }
 
     /**
@@ -341,10 +367,10 @@ final class Shell implements Views.Listener, Ui.Actions {
     void historyGo(JSONObject ref, int delta) {
         Views.Page page = pages.get(key(ref));
         if (page == null) return;
-        page.tab.go(delta, () -> {
+        page.tab.afterRestore(() -> page.tab.go(delta, () -> {
             try { owner.send(Bridge.event("historyUnmoved").put("view", page.ref)); }
             catch (JSONException ignored) { /* Unreachable for these values. */ }
-        });
+        }));
     }
 
     void reload(JSONObject ref) {
@@ -1015,6 +1041,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         for (Views.Page page : pages.values()) closeDialogs(page);
         for (Views.Page page : pages.values()) page.destroy();
         pages.clear();
+        discarded.clear();
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1600,6 +1627,33 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     @Override public String engine(String appletId) { return engine(state, appletId); }
 
+    /** Whether the applet's websites run in GeckoView, or, with a null id, any installed applet's do. */
+    static boolean usesGecko(android.content.Context context, String appletId) {
+        android.content.SharedPreferences state = state(context);
+        if (appletId != null) return GeckoEngine.ID.equals(engine(state, appletId));
+        for (java.util.Map.Entry<String, ?> entry : state.getAll().entrySet()) {
+            if (entry.getKey().startsWith("engine:") && GeckoEngine.ID.equals(entry.getValue())) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Starts GeckoView ahead of an applet that will need it: `appletId`'s, or any installed applet's
+     * when null. `trigger` names the cause. Logs `engine.warm` with the time the start held the main
+     * thread, and `engine.ready` with the time until the bridge extension installed, to the applet's
+     * debug log, or to every log that is on when no applet is named. Main thread, posted by the caller.
+     */
+    static void warmEngine(android.content.Context context, String appletId, String trigger) {
+        if (GeckoEngine.started() || !usesGecko(context, appletId)) return;
+        long start = SystemClock.uptimeMillis();
+        GeckoEngine.warm(context, () -> {
+            if (DebugLog.any) DebugLog.logTo(appletId, "engine.ready", "trigger", trigger, "ms", SystemClock.uptimeMillis() - start);
+        });
+        if (DebugLog.any) DebugLog.logTo(appletId, "engine.warm", "trigger", trigger, "ms", SystemClock.uptimeMillis() - start);
+    }
+
+    @Override public void warmEngine(String appletId) { warmEngine(activity, appletId, "touch"); }
+
     /**
      * Moves the applet's websites to the other engine. Each engine keeps its own sign-ins, so the
      * applet starts signed out there and finds its old sign-ins again when it comes back. An open
@@ -1832,6 +1886,15 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     /** Rebuilds the open settings pages after something they show changed outside this window. */
     void refreshPages() { if (!destroyed) ui.pages.refresh(); }
+
+    /** Clears WebView's in-memory cache through one of this window's WebView pages; false when it has none. */
+    boolean trimWebCache() {
+        if (destroyed) return false;
+        for (Views.Page page : pages.values()) {
+            if (page.tab instanceof WebViewPage) { ((WebViewPage) page.tab).web.clearCache(false); return true; }
+        }
+        return false;
+    }
 
     // -----------------------------------------------------------------------------------------
     // Hide in recent apps

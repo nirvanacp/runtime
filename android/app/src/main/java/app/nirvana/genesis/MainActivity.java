@@ -31,6 +31,11 @@ public final class MainActivity extends WindowActivity {
         super.onCreate(savedInstanceState);
         if (!createWindow()) return;
         send(Bridge.event("managerAttached"));
+        // GeckoView starts after the manager's first frame, so the start never delays the list.
+        // A view's post waits for the window's first traversal, which draws its first frame.
+        getWindow().getDecorView().post(() -> runtime.main.post(() -> {
+            if (!isDestroyed()) Shell.warmEngine(this, null, "start");
+        }));
         // A recreated window, or one reopened from Recents, carries the intent it already handled.
         boolean handled = savedInstanceState != null || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
         if (!handled) runtime.main.post(() -> openedFile(getIntent()));

@@ -33,12 +33,27 @@ pub struct ContextView {
     pub hold: Option<(ActivityLevel, u64)>,
     /// The `view` of the page's last watch message, for the messages the host sends in its name.
     pub last_view: Option<Value>,
+    /// The host discarded the view to free memory; `level` is None. Cleared by `start_context`,
+    /// which restores the view.
+    pub discarded: bool,
+    /// The manifest starts the context lazily: only a use of it starts it, never its turn.
+    pub lazy: bool,
 }
 
 impl ContextView {
-    /// Whether the shell has this context's view. Contexts start one after another.
+    /// Whether the shell has this context's view. The others start once the first one's page commits.
     pub fn started(&self) -> bool {
         self.level.is_some()
+    }
+
+    /// The context waits for its turn to start: it has no view, and was not discarded.
+    pub fn waiting(&self) -> bool {
+        !self.started() && !self.discarded
+    }
+
+    /// The context starts when its turn comes: it waits and is not lazy.
+    pub fn due(&self) -> bool {
+        self.waiting() && !self.lazy
     }
 }
 
@@ -58,6 +73,8 @@ impl ContextView {
             busy_tail_ms: 0,
             hold: None,
             last_view: None,
+            discarded: false,
+            lazy: false,
         }
     }
 }
@@ -150,10 +167,16 @@ pub struct Session {
     pub suspended_at_ms: Option<u64>,
     /// Whether this suspension's `applet.kept` debug log line is written.
     pub kept_logged: bool,
+    /// `TRIM_MEMORY_COMPLETE` arrived during this suspension while the applet was the last used:
+    /// it retires once suspended for `TRIM_COMPLETE_RETIRE_MS`, hold or not.
+    pub trim_retire: bool,
     /// Each context's input budget, by context id, created on its first input call.
     pub input_budgets: HashMap<String, InputBudget>,
-    /// When the next context that has no view yet starts (`mono_ms`); None once all have.
+    /// When the contexts that have no view yet start (`mono_ms`); None once all have.
     pub start_next_at_ms: Option<u64>,
+    /// The context whose start set `start_next_at_ms`: its first commit, or the first release of
+    /// its awake hold, brings the others' turn forward.
+    pub eager_lead: Option<String>,
     /// The revision's page script, read once when the applet starts; every context view gets it.
     /// An install retires the session, so it never outlives its revision.
     pub page_script: String,
@@ -163,6 +186,10 @@ pub struct Session {
     /// Watch messages held for the foreground while the applet is suspended, by context id and
     /// watch id; delivered before anything else reaches it.
     pub held: BTreeMap<(String, String), HeldEmits>,
+    /// The context the foreground shows now (`context.active`); it is never discarded.
+    pub active: Option<String>,
+    /// The current foreground's hello declared `client.discard`: it follows `context.discarded`.
+    pub discard: bool,
 }
 
 /// One watch's messages held for a suspended applet's foreground. A snapshot replaces what came
@@ -230,12 +257,16 @@ impl Session {
             open_context: None,
             suspended_at_ms: None,
             kept_logged: false,
+            trim_retire: false,
             input_budgets: HashMap::new(),
             start_next_at_ms: None,
+            eager_lead: None,
             page_script: String::new(),
             subscriptions: BTreeMap::new(),
             next_subscription: 0,
             held: BTreeMap::new(),
+            active: None,
+            discard: false,
         }
     }
 

@@ -135,8 +135,15 @@ final class Router {
                     command.isNull("startScript") ? null : command.getString("startScript"));
                 break;
             }
+            case "discardView": { Shell shell = view(command, type); if (shell != null) shell.discardView(command.getJSONObject("view")); break; }
+            case "restoreView": {
+                Shell shell = view(command, type);
+                if (shell != null) shell.restoreView(command.getJSONObject("view"), command.getString("url"), command.getJSONArray("origins"),
+                    command.isNull("startScript") ? null : command.getString("startScript"));
+                break;
+            }
             case "destroyView": { Shell shell = view(command, type); if (shell != null) shell.destroyView(command.getJSONObject("view")); break; }
-            case "loadUrl": { Shell shell = view(command, type); if (shell != null) shell.loadUrl(command.getJSONObject("view"), command.getString("url"), command.optString("mode", "push")); break; }
+            case "loadUrl": { Shell shell = view(command, type); if (shell != null) shell.loadUrl(command.getJSONObject("view"), command.getString("url"), command.optString("mode", "push"), command.optBoolean("sameDocument", false)); break; }
             case "revealContext": { Shell shell = view(command, type); if (shell != null) shell.revealContext(command.getJSONObject("view"), command.getString("title")); break; }
             case "historyGo": { Shell shell = view(command, type); if (shell != null) shell.historyGo(command.getJSONObject("view"), command.getInt("delta")); break; }
             case "reload": { Shell shell = view(command, type); if (shell != null) shell.reload(command.getJSONObject("view")); break; }
@@ -208,6 +215,7 @@ final class Router {
                 for (Shell shell : windows()) shell.refreshPages();
                 break;
             case "startAppletWindow": start(appletIntent(runtime.app, command.getString("appletId"))); break;
+            case "trimCaches": trimCaches(); break;
             case "openManager": start(new Intent(runtime.app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); break;
             case "postNotification":
                 runtime.notifications.post(command.getString("appletId"), command.getString("id"), command.getString("title"),
@@ -216,6 +224,17 @@ final class Router {
             case "closeAppletWindow": closeAppletWindow(command.getString("appletId")); break;
             default: throw new IllegalArgumentException("Unknown command " + type);
         }
+    }
+
+    /**
+     * Drops what the shell can rebuild: the decoded icons, the GeckoView primer and WebView's
+     * in-memory resource cache, which every WebView of the app shares, so one live page clears
+     * it. GeckoView answers Android's memory callbacks itself.
+     */
+    private void trimCaches() {
+        AppletIcons.trimMemory();
+        GeckoEngine.closePrimer();
+        for (Shell shell : windows()) if (shell.trimWebCache()) return;
     }
 
     /** The manager shows its list; applet windows keep the entries for their menu and info pages. */

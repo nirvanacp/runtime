@@ -173,6 +173,13 @@ impl Applets {
         write_atomic(&self.root.join(REMOVED_BUNDLED), &encoded)
     }
 
+    /// Installs `manifest` as the current revision 1, in memory only.
+    #[cfg(test)]
+    pub fn install_in_memory(&mut self, manifest: Manifest) {
+        let id = manifest.id.clone();
+        self.installed.insert(id, Installed::Current { revision: 1, manifest: Box::new(manifest), servelets: LocalServelets::new() });
+    }
+
     /// The applet's revision and manifest, when it is installed and current.
     pub fn current(&self, applet_id: &str) -> Option<(u64, &Manifest)> {
         match self.installed.get(applet_id)? {
