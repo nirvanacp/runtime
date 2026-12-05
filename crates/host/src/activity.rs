@@ -27,8 +27,10 @@ pub const EAGER_AFTER_COMMIT_MS: u64 = 12_000;
 /// The next waiting context starts this long after the first context's first commit at the
 /// latest, even while that context's open watches have sent no live value yet.
 pub const EAGER_CAP_MS: u64 = 30_000;
-/// No waiting context starts this long after a memory trim; the ones due start after it.
-pub const EAGER_TRIM_PAUSE_MS: u64 = 60_000;
+/// No waiting context starts this long after a memory trim; the ones due start after it. Long
+/// enough for the pressure of the trim to pass, and shorter than a first page takes to show its
+/// rows, so a trim at launch does not leave the other contexts unstarted.
+pub const EAGER_TRIM_PAUSE_MS: u64 = 10_000;
 
 /// The tail a context gets once what keeps it busy now ends, or None when nothing does.
 fn busy_tail(session: &Session, id: &str, context: &ContextView, now: u64) -> Option<u64> {
@@ -615,7 +617,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn no_page_starts_within_a_minute_of_a_memory_trim() {
+    fn no_page_starts_right_after_a_memory_trim() {
         let mut host = live_host();
         let now = crate::host::mono_ms();
         host.start_context(APPLET, "a", now);
@@ -624,17 +626,19 @@ pub(crate) mod tests {
         host.out.clear();
         host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
         assert_eq!(created(&std::mem::take(&mut host.out)), ["b"], "a trim below 10 pauses nothing");
-        host.context_committed(APPLET, "b", now + EAGER_AFTER_COMMIT_MS);
+        // b's commit makes c due at once, inside the pause of the trim below.
+        host.context_committed(APPLET, "b", now);
         for background in [40, 60, 80] {
             host.trim_memory(background);
             assert_eq!(host.eager_paused_until_ms, 0, "a background trim at {background} pauses nothing");
         }
+        let trimmed = crate::host::mono_ms();
         host.trim_memory(10);
         host.out.clear();
-        host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
+        host.start_due_contexts(trimmed + EAGER_TRIM_PAUSE_MS - 1);
         assert!(created(&host.out).is_empty());
         host.start_due_contexts(crate::host::mono_ms() + EAGER_TRIM_PAUSE_MS);
-        assert_eq!(created(&host.out), ["c"], "the page due starts once the minute has passed");
+        assert_eq!(created(&host.out), ["c"], "the page due starts once the pause has passed");
     }
 
     #[test]
