@@ -38,6 +38,9 @@ pub struct ContextView {
     pub discarded: bool,
     /// The manifest starts the context lazily: only a use of it starts it, never its turn.
     pub lazy: bool,
+    /// When the user last saw the page (`mono_ms`): when the foreground last named it the page it
+    /// shows, or stopped doing so, or the page was last revealed or covered. None while never shown.
+    pub shown_ms: Option<u64>,
 }
 
 impl ContextView {
@@ -75,6 +78,7 @@ impl ContextView {
             last_view: None,
             discarded: false,
             lazy: false,
+            shown_ms: None,
         }
     }
 }
@@ -185,6 +189,9 @@ pub struct Session {
     pub held: BTreeMap<(String, String), HeldEmits>,
     /// The context the foreground shows now (`context.active`); it is never discarded.
     pub active: Option<String>,
+    /// The context the foreground showed before `active`: the tab the user left last. It is not
+    /// discarded while the applet is in front.
+    pub left: Option<String>,
     /// The current foreground's hello declared `client.discard`: it follows `context.discarded`.
     pub discard: bool,
 }
@@ -304,7 +311,27 @@ impl Session {
             next_subscription: 0,
             held: BTreeMap::new(),
             active: None,
+            left: None,
             discard: false,
+        }
+    }
+
+    /// The foreground shows `id` now (`context.active`). The page it showed before becomes the
+    /// one the user left last; both count as shown now.
+    pub fn set_active(&mut self, id: Option<String>, now: u64) {
+        let previous = std::mem::replace(&mut self.active, id);
+        if previous.is_some() && previous != self.active {
+            self.left = previous.clone();
+        }
+        for shown in [previous, self.active.clone()].into_iter().flatten() {
+            self.mark_shown(&shown, now);
+        }
+    }
+
+    /// The user saw the context's page at `now`.
+    pub fn mark_shown(&mut self, id: &str, now: u64) {
+        if let Some(context) = self.contexts.get_mut(id) {
+            context.shown_ms = Some(now);
         }
     }
 

@@ -267,22 +267,45 @@ impl Host {
     }
 
     /// Discards every idle covered context page of every live applet whose foreground follows
-    /// `context.discarded` and has named the page it shows with `context.active`, to free memory.
-    /// A foreground that never names one may show any page, so none of its pages goes. Returns how
-    /// many it discarded.
+    /// `context.discarded` and has named the page it shows with `context.active`, to free memory,
+    /// in `discard_order`. A foreground that never names one may show any page, so none of its
+    /// pages goes. Returns how many it discarded.
     pub fn discard_idle(&mut self, now: u64) -> usize {
-        if !self.limits.discard {
-            return 0;
-        }
-        let mut idle = Vec::new();
-        for session in self.contexts.sessions.values().filter(|s| s.discard && s.active.is_some()) {
-            let ids = session.contexts.iter().filter(|(id, context)| discardable(session, id, context, now));
-            idle.extend(ids.map(|(id, _)| (session.applet_id.clone(), id.clone())));
-        }
-        for (applet_id, id) in &idle {
+        let idle = self.discard_order(now);
+        for (applet_id, id, _) in &idle {
             self.discard_context(applet_id, id);
         }
         idle.len()
+    }
+
+    /// The first step of `discard_idle`: the idle pages the user never saw, or when there is
+    /// none, the one seen longest ago. Returns how many it discarded.
+    pub fn discard_first(&mut self, now: u64) -> usize {
+        let idle = self.discard_order(now);
+        let never_shown = idle.iter().take_while(|(_, _, shown)| shown.is_none()).count();
+        let first: Vec<_> = idle.into_iter().take(never_shown.max(1)).collect();
+        for (applet_id, id, _) in &first {
+            self.discard_context(applet_id, id);
+        }
+        first.len()
+    }
+
+    /// The pages `discard_idle` may discard, as (applet, context, when shown), in the order they
+    /// go: those the user never saw, then those seen longest ago. The page of the tab the user
+    /// left last stays while its applet is in front, so going back to it is quick.
+    fn discard_order(&self, now: u64) -> Vec<(String, String, Option<u64>)> {
+        if !self.limits.discard {
+            return Vec::new();
+        }
+        let mut idle = Vec::new();
+        for session in self.contexts.sessions.values().filter(|s| s.discard && s.active.is_some()) {
+            let left = session.left.as_deref().filter(|_| session.suspended_at_ms.is_none());
+            let ids = session.contexts.iter().filter(|(id, context)| left != Some(id.as_str()) && discardable(session, id, context, now));
+            idle.extend(ids.map(|(id, context)| (session.applet_id.clone(), id.clone(), context.shown_ms)));
+        }
+        // None sorts first; the sort is stable, so ties keep the applet and context id order.
+        idle.sort_by_key(|(_, _, shown)| *shown);
+        idle
     }
 
     /// Destroys the context's view and keeps the context: its URL, history, subscriptions and the
@@ -296,7 +319,7 @@ impl Host {
         context.awake_until_ms = 0;
         context.busy_tail_ms = 0;
         if debug_log::on(applet_id) {
-            debug_log::host(applet_id, "context.discard", json!({ "id": id }));
+            debug_log::host(applet_id, "context.discard", json!({ "id": id, "shown": context.shown_ms.is_some() }));
         }
         self.out.push(ShellCommand::DiscardView { view });
         self.foreground_event(applet_id, "context.discarded", json!({ "id": id }));
@@ -872,5 +895,42 @@ pub(crate) mod tests {
         host.contexts.sessions.insert("one".into(), Session::new("one".into(), 1, false));
         host.make_room("two");
         assert!(host.is_live("one"), "a resumed applet is never retired for room");
+    }
+
+    #[test]
+    fn a_critical_trim_discards_pages_never_shown_before_the_tab_left_last() {
+        let mut host = started_host(true);
+        let session = host.session_mut(APPLET).expect("session");
+        session.set_active(Some("b".into()), 100);
+        session.set_active(Some("a".into()), 200);
+        assert_eq!(session.left.as_deref(), Some("b"));
+        let commands = host.dispatch(ShellEvent::TrimMemory { level: 15 }).expect("dispatch");
+        assert_eq!(discarded_views(&commands), ["c"], "the page never shown goes first");
+        let commands = host.dispatch(ShellEvent::TrimMemory { level: 15 }).expect("dispatch");
+        assert!(discarded_views(&commands).is_empty(), "the tab left last stays while the applet is in front");
+        let commands = host.dispatch(ShellEvent::TrimMemory { level: 60 }).expect("dispatch");
+        assert!(discarded_views(&commands).is_empty(), "at every level");
+        host.session_mut(APPLET).expect("session").suspended_at_ms = Some(crate::host::now_ms());
+        let commands = host.dispatch(ShellEvent::TrimMemory { level: 15 }).expect("dispatch");
+        assert_eq!(discarded_views(&commands), ["b"], "a suspended applet's tab left last may go");
+    }
+
+    #[test]
+    fn shown_pages_are_discarded_oldest_first() {
+        let mut host = started_host(true);
+        let session = host.session_mut(APPLET).expect("session");
+        session.set_active(Some("c".into()), 100);
+        session.set_active(Some("b".into()), 200);
+        session.set_active(Some("a".into()), 300);
+        assert_eq!(host.discard_first(1_000), 1, "one shown page when none was never shown");
+        assert_eq!(discarded_views(&host.out), ["c"], "the one seen longest ago");
+        let mut host = started_host(true);
+        let session = host.session_mut(APPLET).expect("session");
+        session.set_active(Some("c".into()), 100);
+        session.set_active(Some("a".into()), 200);
+        session.set_active(Some("b".into()), 300);
+        session.suspended_at_ms = Some(1_000);
+        assert_eq!(host.discard_idle(1_000), 2);
+        assert_eq!(discarded_views(&host.out), ["c", "a"], "the one seen longest ago first");
     }
 }

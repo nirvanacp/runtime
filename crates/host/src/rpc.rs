@@ -558,7 +558,7 @@ impl Host {
                     return unknown_context(id);
                 }
                 if let Some(session) = self.session_mut(applet_id) {
-                    session.active = id.clone();
+                    session.set_active(id.clone(), now);
                 }
                 if let Some(id) = id {
                     self.start_context(applet_id, &id, now);
