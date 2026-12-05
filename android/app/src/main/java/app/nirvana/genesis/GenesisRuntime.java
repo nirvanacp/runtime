@@ -95,19 +95,10 @@ final class GenesisRuntime implements NativeBridge.StorageResults {
 
     boolean attached() { return attached; }
 
-    /**
-     * The app, WebView and phone, for the first line of a debug log, and the phone's total memory,
-     * from which the host picks its device class. A value that cannot be read is left out.
-     */
+    /** The app, WebView and phone, for the first line of a debug log. A value that cannot be read is left out. */
     private JSONObject device() throws JSONException {
         JSONObject device = new JSONObject().put("model", android.os.Build.MODEL).put("androidRelease", android.os.Build.VERSION.RELEASE)
             .put("sdk", android.os.Build.VERSION.SDK_INT);
-        android.app.ActivityManager activities = app.getSystemService(android.app.ActivityManager.class);
-        if (activities != null) {
-            android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
-            activities.getMemoryInfo(memory);
-            device.put("totalMemory", memory.totalMem);
-        }
         try {
             android.content.pm.PackageInfo info = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
             device.put("appVersion", info.versionName).put("appCode", androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info));

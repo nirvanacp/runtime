@@ -24,11 +24,6 @@ const SUSPEND_RETIRE_MS: u64 = 600_000;
 const REVEALED_RETIRE_MS: u64 = 600_000;
 /// At most this many applets stay live. Starting another retires the one suspended longest.
 const LIVE_APPLETS_MAX: usize = 3;
-/// On a low device (`LOW_DEVICE_MEMORY`), at most this many applets stay live.
-const LOW_LIVE_APPLETS_MAX: usize = 1;
-/// A phone with this much memory or less is a low device. Android reports a little less than the
-/// memory sold, so a 4 GB phone is under this line and a 6 GB one over it.
-const LOW_DEVICE_MEMORY: u64 = 4 << 30;
 /// `ComponentCallbacks2` levels. Memory pressure frees in steps, as `trim_memory` says. Some phones
 /// send `TRIM_MEMORY_BACKGROUND` (40) within a second of every app switch; discarding or retiring
 /// then would cost every return, so that level only trims caches. Android 14 and later send apps
@@ -604,22 +599,11 @@ impl Host {
         }
     }
 
-    /// Whether the phone is a low device: it said how much memory it has, and that is
-    /// `LOW_DEVICE_MEMORY` or less.
-    pub fn low_device(&self) -> bool {
-        self.device.total_memory > 0 && self.device.total_memory <= LOW_DEVICE_MEMORY
-    }
-
-    /// How many applets stay live: `LOW_LIVE_APPLETS_MAX` on a low device, else `LIVE_APPLETS_MAX`.
-    fn live_applets_max(&self) -> usize {
-        if self.low_device() { LOW_LIVE_APPLETS_MAX } else { LIVE_APPLETS_MAX }
-    }
-
-    /// Keeps the live applets under `live_applets_max` before `applet_id` starts: the applet
+    /// Keeps the live applets under `LIVE_APPLETS_MAX` before `applet_id` starts: the applet
     /// suspended longest retires for resume. A resumed applet is never retired for room.
-    pub(crate) fn make_room(&mut self, applet_id: &str) {
+    fn make_room(&mut self, applet_id: &str) {
         let others = self.contexts.sessions.keys().filter(|id| *id != applet_id).count();
-        if others < self.live_applets_max() {
+        if others < LIVE_APPLETS_MAX {
             return;
         }
         let oldest = self
@@ -674,7 +658,7 @@ impl Host {
     /// An applet that holds a page stays, however long it is suspended: the page does work of its
     /// own, such as playing music, which recreating it would stop. It keeps its WebViews and
     /// servelets until the applet releases the hold, the system asks for memory (`trim_memory`)
-    /// or another applet needs its room (`live_applets_max`). The debug log says so once per suspension,
+    /// or a fourth applet starts (`LIVE_APPLETS_MAX`). The debug log says so once per suspension,
     /// with `applet.kept`.
     ///
     /// One the system asked to retire at `TRIM_MEMORY_COMPLETE` retires after
