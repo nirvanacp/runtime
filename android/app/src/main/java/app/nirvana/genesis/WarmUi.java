@@ -52,12 +52,14 @@ final class WarmUi {
 
     /**
      * The kept WebView for `activity`'s foreground in `site`, or null when none is kept for that
-     * profile. Either way the next one is made a while later.
+     * profile. One kept for another profile is dropped, so it does not hold a WebView for ever.
+     * Either way the next one is made a while later.
      */
     static WebView take(Activity activity, WebViewSites site) {
         Context app = activity.getApplicationContext();
         MAIN.postDelayed(() -> prepare(app), AFTER_TAKE_MS);
-        if (view == null || !site.profile.equals(profile)) return null;
+        if (view != null && !site.profile.equals(profile)) drop();
+        if (view == null) return null;
         WebView web = view;
         context.setBaseContext(activity);
         view = null;
