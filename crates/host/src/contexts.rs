@@ -31,6 +31,8 @@ pub struct ContextView {
     pub busy_tail_ms: u64,
     /// The foreground's hold, and when an awake hold drops to running.
     pub hold: Option<(ActivityLevel, u64)>,
+    /// When the current awake hold was first taken (`mono_ms`); a renewal keeps it.
+    pub awake_held_since_ms: u64,
     /// The `view` of the page's last watch message, for the messages the host sends in its name.
     pub last_view: Option<Value>,
     /// The host discarded the view to free memory; `level` is None. Cleared by `start_context`,
@@ -75,6 +77,7 @@ impl ContextView {
             loading_until_ms: 0,
             busy_tail_ms: 0,
             hold: None,
+            awake_held_since_ms: 0,
             last_view: None,
             discarded: false,
             lazy: false,

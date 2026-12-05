@@ -355,10 +355,16 @@ impl Host {
     }
 
     /// The foreground's `context.hold`. `Resting` or no level releases the hold. The first context
-    /// whose awake hold drops lets the next waiting context start: the applet has what it needed from it.
+    /// whose awake hold drops lets the next waiting context start, when that hold was taken before
+    /// its page committed: the applet has what it needed from it. A hold taken later, such as one
+    /// a press takes to wake the page, says nothing about the first screen.
     pub fn hold(&mut self, applet_id: &str, context_id: &str, level: Option<ActivityLevel>, now: u64) {
         let Some(context) = self.context_mut(applet_id, context_id) else { return };
         let was_awake = matches!(context.hold, Some((ActivityLevel::Awake, _)));
+        if level == Some(ActivityLevel::Awake) && !was_awake {
+            context.awake_held_since_ms = now;
+        }
+        let since = context.awake_held_since_ms;
         context.hold = match level {
             Some(ActivityLevel::Awake) => Some((ActivityLevel::Awake, now + HOLD_AWAKE_MAX_MS)),
             Some(ActivityLevel::Running) => Some((ActivityLevel::Running, 0)),
@@ -369,7 +375,8 @@ impl Host {
         if !released {
             return;
         }
-        if let Some(turn) = session.eager.as_mut().filter(|t| t.lead && t.context == context_id && t.at_ms > now) {
+        let before_commit = |t: &EagerTurn| t.committed_ms.is_none_or(|committed| since <= committed);
+        if let Some(turn) = session.eager.as_mut().filter(|t| t.lead && t.context == context_id && t.at_ms > now && before_commit(t)) {
             (turn.at_ms, turn.reason) = (now, EagerReason::Hold);
         }
     }
@@ -580,6 +587,18 @@ pub(crate) mod tests {
         assert!(created(&host.out).is_empty(), "a renewed hold is not a release");
         host.hold(APPLET, "a", None, 4_000);
         host.start_due_contexts(4_000);
+        assert_eq!(created(&host.out), ["b"]);
+    }
+
+    #[test]
+    fn a_hold_taken_after_the_first_page_committed_does_not_end_its_turn() {
+        let mut host = watched_host();
+        host.context_committed(APPLET, "a", 2_000);
+        host.hold(APPLET, "a", Some(ActivityLevel::Awake), 3_000);
+        host.hold(APPLET, "a", None, 4_000);
+        host.start_due_contexts(4_000);
+        assert!(created(&host.out).is_empty(), "a press wake after the commit is not the first screen's end");
+        host.start_due_contexts(2_000 + EAGER_CAP_MS);
         assert_eq!(created(&host.out), ["b"]);
     }
 
