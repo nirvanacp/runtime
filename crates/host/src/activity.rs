@@ -21,8 +21,8 @@ pub const HOLD_AWAKE_MAX_MS: u64 = 30_000;
 /// down, and the open on the lift navigates away from the screen the read would be for.
 pub const HOLD_WAKE_RESYNC_MS: u64 = 600;
 /// The next waiting context starts this long after the first context's first commit when that
-/// context has no open watch or one that read nothing, unless the release of its awake hold or
-/// a live value starts it sooner, so it does not load alongside the first page.
+/// context has no open watch, unless the release of its awake hold starts it sooner, so it does
+/// not load alongside the first page.
 pub const EAGER_AFTER_COMMIT_MS: u64 = 12_000;
 /// The next waiting context starts this long after the first context's first commit at the
 /// latest, even while that context's open watches have sent no live value yet.
@@ -41,14 +41,12 @@ fn busy_tail(session: &Session, id: &str, context: &ContextView, now: u64) -> Op
 }
 
 /// When the next waiting context starts, and why: its turn's time, or `EAGER_AFTER_COMMIT_MS`
-/// after the first context committed when that context has no open watch, or one that read
-/// nothing: a page that stays empty, such as a signed-out one, would otherwise hold the others
-/// until `EAGER_CAP_MS`.
+/// after the first context committed when that context has no open watch.
 fn next_start(session: &Session) -> Option<(u64, EagerReason)> {
     let turn = session.eager.as_ref()?;
     let watched = || session.subscriptions.keys().any(|(c, _)| *c == turn.context);
     match turn.committed_ms {
-        Some(committed) if turn.lead && committed + EAGER_AFTER_COMMIT_MS < turn.at_ms && (turn.read_empty || !watched()) => {
+        Some(committed) if turn.lead && committed + EAGER_AFTER_COMMIT_MS < turn.at_ms && !watched() => {
             Some((committed + EAGER_AFTER_COMMIT_MS, EagerReason::Fallback))
         }
         _ => Some((turn.at_ms, turn.reason)),
@@ -202,7 +200,7 @@ impl Host {
         // waits for its first use instead.
         let due = session.contexts.values().any(|c| c.due());
         let fallback = now + ready_ms;
-        let new_turn = |lead| EagerTurn { context: context_id.into(), lead, at_ms: fallback, reason: EagerReason::Fallback, committed_ms: None, read_empty: false };
+        let new_turn = |lead| EagerTurn { context: context_id.into(), lead, at_ms: fallback, reason: EagerReason::Fallback, committed_ms: None };
         match (due, session.eager.as_mut()) {
             (false, _) => session.eager = None,
             (true, None) => session.eager = Some(new_turn(turn.is_none())),
@@ -259,16 +257,6 @@ impl Host {
         let Some(session) = self.session_mut(applet_id) else { return };
         if let Some(turn) = session.eager.as_mut().filter(|t| t.lead && t.context == context_id && t.at_ms > now) {
             (turn.at_ms, turn.reason) = (now, EagerReason::Live);
-        }
-    }
-
-    /// An open watch of the context sent a snapshot that read nothing (see `watch_emitted`): when
-    /// it is the first context, its turn ends `EAGER_AFTER_COMMIT_MS` after its commit at the
-    /// latest, as for a page with no open watch, or sooner with a live value (`next_start`).
-    pub fn watch_read_empty(&mut self, applet_id: &str, context_id: &str) {
-        let Some(session) = self.session_mut(applet_id) else { return };
-        if let Some(turn) = session.eager.as_mut().filter(|t| t.lead && t.context == context_id) {
-            turn.read_empty = true;
         }
     }
 
@@ -533,25 +521,14 @@ pub(crate) mod tests {
             host.watch_emitted(APPLET, "a", "home", EmitKind::Snapshot, 1, &json!({}), "https://example.com/a", read_nothing, b"{}");
         };
         emit(&mut host, true);
-        host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS - 1);
+        host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
         assert!(created(&host.out).is_empty(), "a snapshot that read nothing is not live");
         host.store_cached(APPLET, "a", "home", 1, "https://example.com/a", 0, "{}".into());
-        host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS - 1);
+        host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
         assert!(created(&host.out).is_empty(), "nor is a cached value");
         emit(&mut host, false);
         host.start_due_contexts(crate::host::mono_ms());
         assert_eq!(created(&host.out), ["b"]);
-    }
-
-    #[test]
-    fn a_first_page_that_reads_nothing_holds_the_others_as_long_as_one_with_no_watch() {
-        let mut host = watched_host();
-        host.context_committed(APPLET, "a", 2_000);
-        host.watch_emitted(APPLET, "a", "home", EmitKind::Snapshot, 1, &json!({}), "https://example.com/a", true, b"{}");
-        host.start_due_contexts(2_000 + EAGER_AFTER_COMMIT_MS - 1);
-        assert!(created(&host.out).is_empty(), "the page may still render its rows");
-        host.start_due_contexts(2_000 + EAGER_AFTER_COMMIT_MS);
-        assert_eq!(created(&host.out), ["b"], "a signed-out page does not wait for the cap");
     }
 
     #[test]

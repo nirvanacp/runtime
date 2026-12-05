@@ -289,9 +289,6 @@ pub struct EagerTurn {
     pub reason: EagerReason,
     /// When the context's page first committed.
     pub committed_ms: Option<u64>,
-    /// An open watch of the context read nothing (a signed-out page, an absent element): the
-    /// turn need not wait for a live value past `EAGER_AFTER_COMMIT_MS`.
-    pub read_empty: bool,
 }
 
 impl Session {
