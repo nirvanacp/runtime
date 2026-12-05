@@ -172,11 +172,8 @@ pub struct Session {
     pub trim_retire: bool,
     /// Each context's input budget, by context id, created on its first input call.
     pub input_budgets: HashMap<String, InputBudget>,
-    /// When the contexts that have no view yet start (`mono_ms`); None once all have.
-    pub start_next_at_ms: Option<u64>,
-    /// The context whose start set `start_next_at_ms`: its first commit, or the first release of
-    /// its awake hold, brings the others' turn forward.
-    pub eager_lead: Option<String>,
+    /// The turn of the contexts that wait to start, one at a time; None once none waits.
+    pub eager: Option<EagerTurn>,
     /// The revision's page script, read once when the applet starts; every context view gets it.
     /// An install retires the session, so it never outlives its revision.
     pub page_script: String,
@@ -238,6 +235,48 @@ impl InputBudget {
     }
 }
 
+/// Why the next waiting context starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EagerReason {
+    /// The first context sent its first live value for an open watch.
+    Live,
+    /// The first context's awake hold was released.
+    Hold,
+    /// The first context has no open watch and committed `EAGER_AFTER_COMMIT_MS` ago, or the
+    /// context with the turn never committed within `documentReadyMs`.
+    Fallback,
+    /// `EAGER_CAP_MS` passed since the first context committed.
+    Cap,
+    /// The context started before it committed.
+    Commit,
+}
+
+impl EagerReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::Hold => "hold",
+            Self::Fallback => "fallback",
+            Self::Cap => "cap",
+            Self::Commit => "commit",
+        }
+    }
+}
+
+/// The context whose page has its turn before the next waiting context starts, and when that
+/// one starts at the latest.
+pub struct EagerTurn {
+    pub context: String,
+    /// The first context the applet started: its first live value or the release of its awake
+    /// hold ends the turn. A context started in its turn ends it when it commits.
+    pub lead: bool,
+    /// When the next one starts at the latest (`mono_ms`), and why.
+    pub at_ms: u64,
+    pub reason: EagerReason,
+    /// When the context's page first committed.
+    pub committed_ms: Option<u64>,
+}
+
 impl Session {
     pub fn new(applet_id: String, revision: u64, restored: bool) -> Self {
         Self {
@@ -259,8 +298,7 @@ impl Session {
             kept_logged: false,
             trim_retire: false,
             input_budgets: HashMap::new(),
-            start_next_at_ms: None,
-            eager_lead: None,
+            eager: None,
             page_script: String::new(),
             subscriptions: BTreeMap::new(),
             next_subscription: 0,

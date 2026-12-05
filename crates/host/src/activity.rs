@@ -2,7 +2,7 @@
 //! something needs its page: a load, a page call, a dialog, a grant, the user looking at it, or
 //! a hold the applet asked for. The shell applies the level; this module chooses it.
 use crate::{
-    contexts::{ContextView, Session},
+    contexts::{ContextView, EagerReason, EagerTurn, Session},
     debug_log,
     host::Host,
 };
@@ -16,9 +16,15 @@ pub const LOAD_TAIL_MS: u64 = 3_000;
 pub const CALL_TAIL_MS: u64 = 2_500;
 /// An `awake` hold drops to `running` after this long.
 pub const HOLD_AWAKE_MAX_MS: u64 = 30_000;
-/// The waiting contexts start this long after the first context's first commit, unless the
-/// release of its awake hold starts them sooner, so they do not load alongside its first page.
+/// The next waiting context starts this long after the first context's first commit when that
+/// context has no open watch, unless the release of its awake hold starts it sooner, so it does
+/// not load alongside the first page.
 pub const EAGER_AFTER_COMMIT_MS: u64 = 12_000;
+/// The next waiting context starts this long after the first context's first commit at the
+/// latest, even while that context's open watches have sent no live value yet.
+pub const EAGER_CAP_MS: u64 = 30_000;
+/// No waiting context starts this long after a memory trim; the ones due start after it.
+pub const EAGER_TRIM_PAUSE_MS: u64 = 60_000;
 
 /// The tail a context gets once what keeps it busy now ends, or None when nothing does.
 fn busy_tail(session: &Session, id: &str, context: &ContextView, now: u64) -> Option<u64> {
@@ -28,6 +34,19 @@ fn busy_tail(session: &Session, id: &str, context: &ContextView, now: u64) -> Op
     let called = session.calls.values().any(|c| c.context_id == id);
     let busy = called || session.dialogs.contains_key(id) || session.revealed.as_deref() == Some(id);
     busy.then_some(CALL_TAIL_MS)
+}
+
+/// When the next waiting context starts, and why: its turn's time, or `EAGER_AFTER_COMMIT_MS`
+/// after the first context committed when that context has no open watch.
+fn next_start(session: &Session) -> Option<(u64, EagerReason)> {
+    let turn = session.eager.as_ref()?;
+    let watched = || session.subscriptions.keys().any(|(c, _)| *c == turn.context);
+    match turn.committed_ms {
+        Some(committed) if turn.lead && committed + EAGER_AFTER_COMMIT_MS < turn.at_ms && !watched() => {
+            Some((committed + EAGER_AFTER_COMMIT_MS, EagerReason::Fallback))
+        }
+        _ => Some((turn.at_ms, turn.reason)),
+    }
 }
 
 /// The highest level anything asks of the context. A suspended applet's contexts all rest.
@@ -125,11 +144,11 @@ impl Host {
     /// A foreground call that names a context starts it, so the page the user is on never waits.
     /// A discarded context's view is restored instead, from the state the shell saved.
     pub fn start_context(&mut self, applet_id: &str, context_id: &str, now: u64) -> bool {
-        self.start_context_as(applet_id, context_id, false, now)
+        self.start_context_as(applet_id, context_id, None, now)
     }
 
-    /// `start_context`; `parallel` when the context starts with the others, in its turn.
-    fn start_context_as(&mut self, applet_id: &str, context_id: &str, parallel: bool, now: u64) -> bool {
+    /// `start_context`; `turn` says why when the context starts in its turn.
+    fn start_context_as(&mut self, applet_id: &str, context_id: &str, turn: Option<EagerReason>, now: u64) -> bool {
         if self.session(applet_id).and_then(|s| s.contexts.get(context_id)).is_none_or(|c| c.started()) {
             return false;
         }
@@ -142,7 +161,13 @@ impl Host {
         if debug_log::on(applet_id) {
             match restore {
                 true => debug_log::host(applet_id, "context.restore", json!({ "id": context_id })),
-                false => debug_log::host(applet_id, "context.start", json!({ "id": context_id, "lazy": context.lazy, "parallel": parallel })),
+                false => {
+                    let mut data = json!({ "id": context_id, "lazy": context.lazy, "parallel": turn.is_some() });
+                    if let Some(reason) = turn {
+                        data["reason"] = json!(reason.as_str());
+                    }
+                    debug_log::host(applet_id, "context.start", data)
+                }
             }
         }
         // A new view starts awake in the shell, and stays so while its first page loads.
@@ -150,14 +175,19 @@ impl Host {
         context.loading_until_ms = now + ready_ms;
         let url = context.url.clone();
         let script = session.page_script.clone();
-        // The waiting contexts start once the first context's page has had its turn (see
-        // `context_committed` and `hold`), or after as long as a page may take to bind when it never
-        // commits. Another start never puts their turn off. A lazy one waits for its first use instead.
+        // The waiting contexts start one at a time, each once the page before has had its turn
+        // (see `context_committed`, `watch_live` and `hold`), or after as long as a page may take
+        // to bind when it never commits. A start out of turn never puts the turn off. A lazy one
+        // waits for its first use instead.
         let due = session.contexts.values().any(|c| c.due());
-        match (due, session.start_next_at_ms) {
-            (false, _) => (session.start_next_at_ms, session.eager_lead) = (None, None),
-            (true, None) => (session.start_next_at_ms, session.eager_lead) = (Some(now + ready_ms), Some(context_id.into())),
-            (true, Some(at)) => session.start_next_at_ms = Some(at.min(now + ready_ms)),
+        let fallback = now + ready_ms;
+        let new_turn = |lead| EagerTurn { context: context_id.into(), lead, at_ms: fallback, reason: EagerReason::Fallback, committed_ms: None };
+        match (due, session.eager.as_mut()) {
+            (false, _) => session.eager = None,
+            (true, None) => session.eager = Some(new_turn(turn.is_none())),
+            (true, Some(_)) if turn.is_some() => session.eager = Some(new_turn(false)),
+            (true, Some(current)) if current.committed_ms.is_none() && fallback < current.at_ms => current.at_ms = fallback,
+            (true, Some(_)) => {}
         }
         let covered = session.revealed.as_deref() != Some(context_id);
         let view = ViewRef { applet_id: applet_id.into(), role: Role::Context(context_id.into()) };
@@ -186,37 +216,47 @@ impl Host {
         self.out.push(ShellCommand::SetLight { view, on });
     }
 
-    /// A started context's document committed. The first commit of the first context brings the
-    /// waiting contexts' turn to `EAGER_AFTER_COMMIT_MS` from now.
+    /// A started context's document committed. The first commit of the context with the turn
+    /// ends a later context's turn now. The first context's turn ends at `EAGER_CAP_MS` from now
+    /// at the latest, or `EAGER_AFTER_COMMIT_MS` from now while it has no open watch (`next_start`).
     pub fn context_committed(&mut self, applet_id: &str, context_id: &str, now: u64) {
         let Some(session) = self.session_mut(applet_id) else { return };
-        if session.eager_lead.as_deref() != Some(context_id) {
-            return;
-        }
-        if let Some(at) = session.start_next_at_ms {
-            session.start_next_at_ms = Some(at.min(now + EAGER_AFTER_COMMIT_MS));
+        let Some(turn) = session.eager.as_mut().filter(|t| t.context == context_id && t.committed_ms.is_none()) else { return };
+        turn.committed_ms = Some(now);
+        // A turn a release or a live value already ended stays ended.
+        if turn.reason == EagerReason::Fallback {
+            (turn.at_ms, turn.reason) = match turn.lead {
+                true => (now + EAGER_CAP_MS, EagerReason::Cap),
+                false => (now, EagerReason::Commit),
+            };
         }
     }
 
-    /// Starts every waiting context that is not lazy, in manifest order, of each applet in front
-    /// whose turn has come.
+    /// The context sent its first live value for an open watch (see `watch_emitted`): when it is
+    /// the first context, the next waiting context starts.
+    pub fn watch_live(&mut self, applet_id: &str, context_id: &str, now: u64) {
+        let Some(session) = self.session_mut(applet_id) else { return };
+        if let Some(turn) = session.eager.as_mut().filter(|t| t.lead && t.context == context_id && t.at_ms > now) {
+            (turn.at_ms, turn.reason) = (now, EagerReason::Live);
+        }
+    }
+
+    /// Starts the next waiting context that is not lazy, in manifest order, of each applet in
+    /// front whose turn has come; none for `EAGER_TRIM_PAUSE_MS` after a memory trim.
     pub fn start_due_contexts(&mut self, now: u64) {
-        let due = |s: &&Session| s.suspended_at_ms.is_none() && s.start_next_at_ms.is_some_and(|at| at <= now);
-        let applets: Vec<String> = self.contexts.sessions.values().filter(due).map(|s| s.applet_id.clone()).collect();
-        for applet_id in applets {
-            let waiting: Vec<String> = self
-                .active_manifest(&applet_id)
-                .and_then(|(_, manifest)| {
-                    let session = self.session(&applet_id)?;
-                    let waiting = |id: &&String| session.contexts.get(*id).is_some_and(|c| c.due());
-                    Some(manifest.contexts.iter().map(|c| &c.id).filter(waiting).cloned().collect())
-                })
-                .unwrap_or_default();
-            for id in waiting {
-                self.start_context_as(&applet_id, &id, true, now);
-            }
-            if let Some(session) = self.session_mut(&applet_id) {
-                (session.start_next_at_ms, session.eager_lead) = (None, None);
+        if now < self.eager_paused_until_ms {
+            return;
+        }
+        let due = |s: &Session| next_start(s).filter(|(at, _)| s.suspended_at_ms.is_none() && *at <= now).map(|(_, reason)| (s.applet_id.clone(), reason));
+        let applets: Vec<(String, EagerReason)> = self.contexts.sessions.values().filter_map(due).collect();
+        for (applet_id, reason) in applets {
+            let next = self.active_manifest(&applet_id).and_then(|(_, manifest)| {
+                let session = self.session(&applet_id)?;
+                manifest.contexts.iter().map(|c| &c.id).find(|id| session.contexts.get(*id).is_some_and(|c| c.due())).cloned()
+            });
+            let started = next.is_some_and(|id| self.start_context_as(&applet_id, &id, Some(reason), now));
+            if !started && let Some(session) = self.session_mut(&applet_id) {
+                session.eager = None;
             }
         }
     }
@@ -288,7 +328,7 @@ impl Host {
     }
 
     /// The foreground's `context.hold`. `Resting` or no level releases the hold. The first context
-    /// whose awake hold drops lets the waiting contexts start: the applet has what it needed from it.
+    /// whose awake hold drops lets the next waiting context start: the applet has what it needed from it.
     pub fn hold(&mut self, applet_id: &str, context_id: &str, level: Option<ActivityLevel>, now: u64) {
         let Some(context) = self.context_mut(applet_id, context_id) else { return };
         let was_awake = matches!(context.hold, Some((ActivityLevel::Awake, _)));
@@ -299,8 +339,11 @@ impl Host {
         };
         let released = was_awake && level != Some(ActivityLevel::Awake);
         let Some(session) = self.session_mut(applet_id) else { return };
-        if released && session.eager_lead.as_deref() == Some(context_id) && session.start_next_at_ms.is_some_and(|at| at > now) {
-            session.start_next_at_ms = Some(now);
+        if !released {
+            return;
+        }
+        if let Some(turn) = session.eager.as_mut().filter(|t| t.lead && t.context == context_id && t.at_ms > now) {
+            (turn.at_ms, turn.reason) = (now, EagerReason::Hold);
         }
     }
 
@@ -362,7 +405,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_others_start_together_twelve_seconds_after_the_first_page_commits() {
+    fn the_next_starts_twelve_seconds_after_a_first_page_with_no_watch_commits() {
         let mut host = live_host();
         let now = crate::host::mono_ms();
         assert!(host.start_context(APPLET, "a", now));
@@ -377,8 +420,95 @@ pub(crate) mod tests {
         host.start_due_contexts(2_000 + EAGER_AFTER_COMMIT_MS - 1);
         assert!(created(&host.out).is_empty());
         host.start_due_contexts(2_000 + EAGER_AFTER_COMMIT_MS);
-        assert_eq!(created(&host.out), ["b", "c"]);
-        assert_eq!(host.session(APPLET).and_then(|s| s.start_next_at_ms), None);
+        assert_eq!(created(&host.out), ["b"]);
+    }
+
+    #[test]
+    fn the_rest_start_one_at_a_time_each_after_the_one_before_commits() {
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 1_000);
+        host.context_committed(APPLET, "a", 2_000);
+        host.hold(APPLET, "a", Some(ActivityLevel::Awake), 2_000);
+        host.hold(APPLET, "a", None, 3_000);
+        host.out.clear();
+        host.start_due_contexts(3_000);
+        assert_eq!(created(&std::mem::take(&mut host.out)), ["b"]);
+        host.start_due_contexts(3_000 + host.limits.document_ready_ms - 1);
+        assert!(created(&host.out).is_empty(), "c waits for b's commit");
+        host.context_committed(APPLET, "b", 4_000);
+        host.start_due_contexts(4_000);
+        assert_eq!(created(&host.out), ["c"]);
+        assert!(host.session(APPLET).is_some_and(|s| s.eager.is_none()), "none waits");
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 1_000);
+        host.context_committed(APPLET, "a", 2_000);
+        host.start_due_contexts(2_000 + EAGER_AFTER_COMMIT_MS);
+        host.out.clear();
+        let fallback = 2_000 + EAGER_AFTER_COMMIT_MS + host.limits.document_ready_ms;
+        host.start_due_contexts(fallback - 1);
+        assert!(created(&host.out).is_empty());
+        host.start_due_contexts(fallback);
+        assert_eq!(created(&host.out), ["c"], "or once b had as long as a page may take to bind");
+    }
+
+    /// A live host whose context `a` started at 1 000 with the watch `home` open in it.
+    fn watched_host() -> Host {
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 1_000);
+        host.documents.bind(&view("a"), "https://example.com/a", true, false);
+        host.watch_subscribe(APPLET, "a".into(), "home".into(), json!({ "list": "rows" }), None, false, 1_000).expect("subscribe");
+        host.out.clear();
+        host
+    }
+
+    #[test]
+    fn the_next_starts_after_the_first_page_s_first_live_value() {
+        let mut host = watched_host();
+        let now = crate::host::mono_ms();
+        host.context_committed(APPLET, "a", now);
+        host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
+        assert!(created(&host.out).is_empty(), "a page with an open watch has no 12 s fallback");
+        let emit = |host: &mut Host, read_nothing| {
+            host.watch_emitted(APPLET, "a", "home", EmitKind::Snapshot, 1, &json!({}), "https://example.com/a", read_nothing, b"{}");
+        };
+        emit(&mut host, true);
+        host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
+        assert!(created(&host.out).is_empty(), "a snapshot that read nothing is not live");
+        host.store_cached(APPLET, "a", "home", 1, "https://example.com/a", 0, json!({}));
+        host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
+        assert!(created(&host.out).is_empty(), "nor is a cached value");
+        emit(&mut host, false);
+        host.start_due_contexts(crate::host::mono_ms());
+        assert_eq!(created(&host.out), ["b"]);
+    }
+
+    #[test]
+    fn the_next_starts_at_the_cap_when_no_live_value_comes() {
+        let mut host = watched_host();
+        host.context_committed(APPLET, "a", 2_000);
+        host.start_due_contexts(2_000 + EAGER_CAP_MS - 1);
+        assert!(created(&host.out).is_empty());
+        host.start_due_contexts(2_000 + EAGER_CAP_MS);
+        assert_eq!(created(&host.out), ["b"]);
+    }
+
+    #[test]
+    fn no_page_starts_within_a_minute_of_a_memory_trim() {
+        let mut host = live_host();
+        let now = crate::host::mono_ms();
+        host.start_context(APPLET, "a", now);
+        host.context_committed(APPLET, "a", now);
+        host.trim_memory(5);
+        host.out.clear();
+        host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
+        assert_eq!(created(&std::mem::take(&mut host.out)), ["b"], "a trim below 10 pauses nothing");
+        host.context_committed(APPLET, "b", now + EAGER_AFTER_COMMIT_MS);
+        host.trim_memory(10);
+        host.out.clear();
+        host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
+        assert!(created(&host.out).is_empty());
+        host.start_due_contexts(crate::host::mono_ms() + EAGER_TRIM_PAUSE_MS);
+        assert_eq!(created(&host.out), ["c"], "the page due starts once the minute has passed");
     }
 
     #[test]
@@ -393,7 +523,7 @@ pub(crate) mod tests {
         assert!(created(&host.out).is_empty(), "a renewed hold is not a release");
         host.hold(APPLET, "a", None, 4_000);
         host.start_due_contexts(4_000);
-        assert_eq!(created(&host.out), ["b", "c"]);
+        assert_eq!(created(&host.out), ["b"]);
     }
 
     #[test]
@@ -431,7 +561,7 @@ pub(crate) mod tests {
         host.start_due_contexts(fallback - 1);
         assert!(created(&host.out).is_empty());
         host.start_due_contexts(fallback);
-        assert_eq!(created(&host.out), ["b", "c"]);
+        assert_eq!(created(&host.out), ["b"]);
     }
 
     #[test]
@@ -445,7 +575,7 @@ pub(crate) mod tests {
         assert!(created(&host.out).is_empty());
         host.session_mut(APPLET).expect("session").suspended_at_ms = None;
         host.start_due_contexts(3_000 + EAGER_AFTER_COMMIT_MS);
-        assert_eq!(created(&host.out), ["b", "c"]);
+        assert_eq!(created(&host.out), ["b"]);
     }
 
     /// After a trim at `level`: whether the shell dropped its caches, and the applets still live.
@@ -589,6 +719,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_page_alone_sets_no_turn() {
+        let manifest: Manifest = serde_json::from_value(json!({
+            "schemaVersion": 1, "id": "one", "name": "One", "origins": ["https://example.com"],
+            "foreground": { "kind": "web", "entry": "index.html" },
+            "contexts": [{ "id": "a", "startUrl": "https://example.com/a" }], "capabilities": {}
+        }))
+        .expect("test manifest");
+        let mut host = Host::default();
+        let mut session = Session::new("one".into(), 1, false);
+        session.contexts.insert("a".into(), ContextView::at("https://example.com/a".into()));
+        host.applets.install_in_memory(manifest);
+        host.contexts.sessions.insert("one".into(), session);
+        host.start_context("one", "a", 1_000);
+        host.context_committed("one", "a", 2_000);
+        host.start_due_contexts(2_000 + EAGER_CAP_MS);
+        assert!(host.session("one").is_some_and(|s| s.eager.is_none()));
+        assert_eq!(created(&host.out), ["a"]);
+    }
+
+    #[test]
     fn a_lazy_page_does_not_start_with_the_others() {
         let mut host = lazy_host();
         host.start_context(APPLET, "a", 1_000);
@@ -609,7 +759,7 @@ pub(crate) mod tests {
         let mut host = lazy_host();
         host.start_context(APPLET, "b", 1_000);
         host.start_context(APPLET, "a", 1_000);
-        assert_eq!(host.session(APPLET).and_then(|s| s.start_next_at_ms), None);
+        assert!(host.session(APPLET).is_some_and(|s| s.eager.is_none()));
     }
 
     /// The import check of a bundle whose contexts start as `starts` says, in order `a`, `b`.

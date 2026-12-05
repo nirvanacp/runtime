@@ -71,6 +71,9 @@ pub struct Host {
     pub device: DeviceInfo,
     /// When the wake the activity controller last asked for is due; 0 before the first.
     pub activity_wake_ms: u64,
+    /// No waiting context starts before this (`mono_ms`): a memory trim came less than
+    /// `EAGER_TRIM_PAUSE_MS` ago.
+    pub eager_paused_until_ms: u64,
     /// Watch streams (applet, context, stream) whose message the store missed, until a snapshot
     /// reaches it again.
     pub store_dirty: HashSet<(String, String, String)>,
@@ -693,12 +696,15 @@ impl Host {
     /// retires to its resume target; (4) at `COMPLETE` the last used one does too, if it is
     /// suspended, once it has been suspended for `TRIM_COMPLETE_RETIRE_MS`: before that a wake
     /// retires it then, if it is still suspended. The last used applet is the resumed one, else the
-    /// one suspended last. A resumed applet never retires.
+    /// one suspended last. A resumed applet never retires. At each of these levels no waiting
+    /// context starts for `EAGER_TRIM_PAUSE_MS`.
     pub(crate) fn trim_memory(&mut self, level: u32) {
         if level < TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN {
             return;
         }
         let live: Vec<String> = self.contexts.sessions.keys().cloned().collect();
+        // A page started now would add to the pressure; the ones due start once it has passed.
+        self.eager_paused_until_ms = mono_ms() + crate::activity::EAGER_TRIM_PAUSE_MS;
         self.out.push(ShellCommand::TrimCaches);
         let discarded = match level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE {
             true => self.discard_idle(mono_ms()),
