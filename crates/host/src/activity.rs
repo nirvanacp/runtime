@@ -996,19 +996,21 @@ pub(crate) mod tests {
 
     #[test]
     fn a_low_device_keeps_one_live_applet() {
-        let room_after = |low_device: bool| {
+        let room_after = |total_memory: u64| {
             let mut host = Host::default();
-            host.device.low_device = low_device;
+            host.device.total_memory = total_memory;
             let mut session = Session::new("one".into(), 1, false);
             session.suspended_at_ms = Some(1_000);
             host.contexts.sessions.insert("one".into(), session);
             host.make_room("two");
             host.is_live("one")
         };
-        assert!(!room_after(true), "on a low device the suspended applet retires");
-        assert!(room_after(false), "another phone, or a shell that sends no class, keeps three");
+        assert!(!room_after(4 << 30), "a 4 GB phone is low: the suspended applet retires");
+        assert!(!room_after(3_700_000_000), "Android reports less than the memory sold");
+        assert!(room_after(6 << 30), "a 6 GB phone keeps three");
+        assert!(room_after(0), "a shell that sends no memory keeps three");
         let mut host = Host::default();
-        host.device.low_device = true;
+        host.device.total_memory = 4 << 30;
         host.contexts.sessions.insert("one".into(), Session::new("one".into(), 1, false));
         host.make_room("two");
         assert!(host.is_live("one"), "a resumed applet is never retired for room");

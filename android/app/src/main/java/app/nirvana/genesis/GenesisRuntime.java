@@ -17,11 +17,7 @@ final class GenesisRuntime implements NativeBridge.StorageResults {
     private static final long TICK_MS = 1000;
     private static final long BUNDLE_MAX_BYTES = 64L * 1024 * 1024;
     private static final long COOKIE_MAX_BYTES = 4L * 1024 * 1024;
-    /**
-     * A phone with this much memory or less is a low device, for the shell and, through the
-     * `lowDevice` the attach event carries, for the host. Android reports a little less than the
-     * memory sold, so a 4 GB phone is under this line and a 6 GB one over it.
-     */
+    /** The host's `LOW_DEVICE_MEMORY`: a phone with this much memory or less is a low device. */
     private static final long LOW_DEVICE_MEMORY = 4L << 30;
     /** The phone's total memory in bytes, read once; 0 when it cannot be read. */
     private static long totalMemory = -1;
@@ -116,22 +112,21 @@ final class GenesisRuntime implements NativeBridge.StorageResults {
         return totalMemory;
     }
 
-    /** Whether the phone is a low device: its memory is known and `LOW_DEVICE_MEMORY` or less. */
+    /** Whether the phone is a low device, as the host decides it: its memory is known and 4 GB or less. */
     static boolean lowDevice(android.content.Context context) {
         long memory = totalMemory(context);
         return memory > 0 && memory <= LOW_DEVICE_MEMORY;
     }
 
     /**
-     * The app, WebView and phone, for the first line of a debug log, and whether the phone is a
-     * low device, which sets how many applets the host keeps live. A value that cannot be read is left out.
+     * The app, WebView and phone, for the first line of a debug log, and the phone's total memory,
+     * from which the host picks its device class. A value that cannot be read is left out.
      */
     private JSONObject device() throws JSONException {
         JSONObject device = new JSONObject().put("model", android.os.Build.MODEL).put("androidRelease", android.os.Build.VERSION.RELEASE)
             .put("sdk", android.os.Build.VERSION.SDK_INT);
         long memory = totalMemory(app);
         if (memory > 0) device.put("totalMemory", memory);
-        device.put("lowDevice", lowDevice(app));
         try {
             android.content.pm.PackageInfo info = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
             device.put("appVersion", info.versionName).put("appCode", androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info));

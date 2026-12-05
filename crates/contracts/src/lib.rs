@@ -108,7 +108,7 @@ impl TryFrom<String> for Role {
 // Shell events and commands
 
 /// What a debug log's first line says about the app, its WebView and the phone, and the phone's
-/// device class. A shell that does not send a field leaves it empty, zero or false.
+/// memory, which sets its device class. A shell that does not send a field leaves it empty or zero.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DeviceInfo {
@@ -121,9 +121,6 @@ pub struct DeviceInfo {
     pub sdk: u32,
     /// The phone's total memory in bytes (`ActivityManager.MemoryInfo.totalMem`); 0 when unknown.
     pub total_memory: u64,
-    /// The shell found the phone a low device from its memory (one rule, in the shell's
-    /// `GenesisRuntime.LOW_DEVICE_MEMORY`); false when unknown.
-    pub low_device: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
