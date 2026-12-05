@@ -523,38 +523,12 @@ pub(crate) mod tests {
         emit(&mut host, true);
         host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
         assert!(created(&host.out).is_empty(), "a snapshot that read nothing is not live");
-        host.store_cached(APPLET, "a", "home", 1, "https://example.com/a", 0, "{}".into());
+        host.store_cached(APPLET, "a", "home", 1, "https://example.com/a", 0, json!({}));
         host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
         assert!(created(&host.out).is_empty(), "nor is a cached value");
         emit(&mut host, false);
         host.start_due_contexts(crate::host::mono_ms());
         assert_eq!(created(&host.out), ["b"]);
-    }
-
-    #[test]
-    fn a_kept_value_reaches_the_foreground_as_the_store_wrote_it() {
-        let mut host = watched_host();
-        host.documents.bind(&ViewRef { applet_id: APPLET.into(), role: Role::Foreground }, "https://applet.local/index.html", true, false);
-        let posted = |host: &Host| -> Vec<String> {
-            let post = |c: &ShellCommand| match c {
-                ShellCommand::PostMessage { view: ViewRef { role: Role::Foreground, .. }, payload } => Some(payload.clone()),
-                _ => None,
-            };
-            host.out.iter().filter_map(post).collect()
-        };
-        host.store_cached(APPLET, "a", "home", 1, "https://example.com/a", 0, "{".into());
-        assert!(posted(&host).is_empty(), "text that is not JSON goes nowhere");
-        let kept = r#"{"status":"ready", "order":["2","1"],"records":{"2":{},"1":{}}}"#;
-        host.store_cached(APPLET, "a", "home", 1, "https://example.com/a", 5, kept.into());
-        let payloads = posted(&host);
-        assert_eq!(payloads.len(), 1);
-        assert!(payloads[0].contains(&format!(r#""data":{kept},"#)), "the store's text is forwarded unchanged: {}", payloads[0]);
-        let message: serde_json::Value = serde_json::from_str(&payloads[0]).expect("json");
-        assert_eq!(message["name"], "page.emit");
-        assert_eq!(message["data"]["cached"], true);
-        assert_eq!(message["data"]["at"], 5);
-        assert_eq!(message["data"]["kind"], "snapshot");
-        assert_eq!(message["data"]["view"], json!({ "generation": message["data"]["generation"], "n": 0, "url": "https://example.com/a" }));
     }
 
     #[test]

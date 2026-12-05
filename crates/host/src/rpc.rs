@@ -10,7 +10,7 @@ use crate::{
 use genesis_contracts::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
-use std::{collections::BTreeMap, time::Instant};
+use std::collections::BTreeMap;
 
 const FOREGROUND_METHODS: [&str; 30] = [
     "ui.ready",
@@ -97,29 +97,24 @@ struct EmitParams<'a> {
 /// The `page.emit` event to the foreground, with the fields in the order a `Value` writes them.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct EmitEvent<'a> {
+struct EmitEvent<'a> {
     #[serde(rename = "type")]
-    pub kind: &'static str,
-    pub document_id: &'a str,
-    pub name: &'static str,
-    pub data: EmitEventData<'a>,
+    kind: &'static str,
+    document_id: &'a str,
+    name: &'static str,
+    data: EmitEventData<'a>,
 }
 
-/// A watch message for the foreground. `at` and `cached` mark a value the store kept.
 #[derive(Serialize)]
-pub(crate) struct EmitEventData<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub at: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cached: Option<bool>,
-    pub context: &'a str,
-    pub data: &'a RawValue,
-    pub generation: u64,
-    pub kind: EmitKind,
-    pub seq: u64,
-    pub stream: &'a str,
-    pub url: &'a str,
-    pub view: &'a Value,
+struct EmitEventData<'a> {
+    context: &'a str,
+    data: &'a RawValue,
+    generation: u64,
+    kind: EmitKind,
+    seq: u64,
+    stream: &'a str,
+    url: &'a str,
+    view: &'a Value,
 }
 
 /// The top-level fields of a JSON object, each left raw, or None for anything else.
@@ -150,7 +145,6 @@ fn upsert_records(data: &BTreeMap<String, &RawValue>) -> usize {
 
 impl Host {
     pub fn document_message(&mut self, view: ViewRef, payload: &str, now: u64) {
-        let started = Instant::now();
         if !self.is_live(&view.applet_id) {
             return;
         }
@@ -163,7 +157,7 @@ impl Host {
             && request.kind == "request"
             && request.method == "page.emit"
         {
-            return self.emit_request(&view, request, started);
+            return self.emit_request(&view, request);
         }
         let Ok(message) = serde_json::from_str::<DocumentMessage>(payload) else { return };
         match message {
@@ -182,15 +176,14 @@ impl Host {
         }
     }
 
-    /// A `page.emit` read raw, checked as `call` checks any request. `started` is when its
-    /// message reached the host.
-    fn emit_request(&mut self, view: &ViewRef, request: EmitRequest, started: Instant) {
+    /// A `page.emit` read raw, checked as `call` checks any request.
+    fn emit_request(&mut self, view: &ViewRef, request: EmitRequest) {
         let Some(current) = self.documents.current(view).map(|d| d.id.clone()) else { return };
         if request.document_id.is_none_or(|id| id != current) {
             return;
         }
         let outcome = match self.active_manifest(&view.applet_id) {
-            Some(_) => self.page_emit(view, request.params, started),
+            Some(_) => self.page_emit(view, request.params),
             None => error(ErrorCode::Retired, "The applet is not active"),
         };
         if let Outcome::Now(result) = outcome {
@@ -502,7 +495,7 @@ impl Host {
             Call::PageProgress { call_id, state, completed_steps } => self.page_progress(applet_id, document_id, call_id, state, completed_steps),
             // Only when the raw read in `document_message` failed, for an error that names the field.
             Call::PageEmit { stream, kind, seq, view: page_view, url, data } => match serde_json::value::to_raw_value(&data) {
-                Ok(data) => self.page_emit(view, EmitParams { stream, kind, seq, view: page_view, url, data: &data }, Instant::now()),
+                Ok(data) => self.page_emit(view, EmitParams { stream, kind, seq, view: page_view, url, data: &data }),
                 Err(e) => error(ErrorCode::InvalidArgument, format!("Invalid {method} parameters: {e}")),
             },
             Call::PageInput { call_id, events } => self.page_input(view, document_id, request_id, call_id, events),
@@ -812,10 +805,8 @@ impl Host {
     }
 
     /// Forwards one watch message to the foreground, after the size rule for its kind. `data`
-    /// goes out as the page wrote it; only a snapshot or a patch is read, for its checks. The
-    /// debug log's `page.emit` has the microseconds from `started` to the message leaving the
-    /// host (`hostUs`), or to its being held for a suspended foreground.
-    fn page_emit(&mut self, view: &ViewRef, params: EmitParams, started: Instant) -> Outcome {
+    /// goes out as the page wrote it; only a snapshot or a patch is read, for its checks.
+    fn page_emit(&mut self, view: &ViewRef, params: EmitParams) -> Outcome {
         let Role::Context(id) = &view.role else { unreachable!() };
         let EmitParams { stream, kind, seq, view: page_view, url, data } = params;
         // The same bytes measure the message here and carry it to the store.
@@ -840,22 +831,19 @@ impl Host {
             context.last_view = Some(page_view.clone());
         }
         self.watch_emitted(&view.applet_id, id, &stream, kind, seq, &page_view, &url, nothing, data.get().as_bytes());
-        let foreground = self.foreground_view(&view.applet_id);
-        let document_id = foreground.as_ref().and_then(|f| self.documents.current(f)).map(|d| d.id.clone());
-        if let (Some(foreground), Some(document_id)) = (foreground, document_id) {
-            let event = EmitEvent {
-                kind: "event",
-                document_id: &document_id,
-                name: "page.emit",
-                data: EmitEventData { at: None, cached: None, context: id, data, generation, kind, seq, stream: &stream, url: &url, view: &page_view },
-            };
-            if let Ok(payload) = serde_json::to_string(&event) {
-                self.post_emit(&foreground, id, &stream, kind, payload);
-            }
-        }
         if debug_log::on(&view.applet_id) {
-            let host_us = started.elapsed().as_micros() as u64;
-            debug_log::host(&view.applet_id, "page.emit", json!({ "context": id, "kind": kind, "bytes": size, "hostUs": host_us }));
+            debug_log::host(&view.applet_id, "page.emit", json!({ "context": id, "kind": kind, "bytes": size }));
+        }
+        let Some(foreground) = self.foreground_view(&view.applet_id) else { return ok() };
+        let Some(document_id) = self.documents.current(&foreground).map(|d| d.id.clone()) else { return ok() };
+        let event = EmitEvent {
+            kind: "event",
+            document_id: &document_id,
+            name: "page.emit",
+            data: EmitEventData { context: id, data, generation, kind, seq, stream: &stream, url: &url, view: &page_view },
+        };
+        if let Ok(payload) = serde_json::to_string(&event) {
+            self.post_emit(&foreground, id, &stream, kind, payload);
         }
         ok()
     }

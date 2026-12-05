@@ -12,12 +12,10 @@ use crate::{
     contexts::{CallHandle, Subscription, WatchCall},
     debug_log,
     host::Host,
-    rpc::{EmitEvent, EmitEventData},
     store,
 };
 use genesis_contracts::*;
-use serde_json::{Value, json, value::RawValue};
-use std::time::Instant;
+use serde_json::{Value, json};
 
 /// The longest watch id the host keeps; the page agent checks its characters.
 const WATCH_ID_MAX: usize = 128;
@@ -94,15 +92,12 @@ impl Host {
     }
 
     /// A value the store kept: the foreground gets it as a snapshot marked `cached`, when the
-    /// subscription that asked still waits for the page's first data at that URL. `snapshot` is
-    /// the value's JSON, checked and forwarded as text; the host never builds the value. The
-    /// debug log's `store.cached` has the microseconds the host took (`hostUs`).
+    /// subscription that asked still waits for the page's first data at that URL.
     #[allow(clippy::too_many_arguments)]
-    pub fn store_cached(&mut self, applet_id: &str, context: &str, stream: &str, serial: u64, url: &str, at: u64, snapshot: String) {
+    pub fn store_cached(&mut self, applet_id: &str, context: &str, stream: &str, serial: u64, url: &str, at: u64, snapshot: Value) {
         if self.store_off {
             return;
         }
-        let started = Instant::now();
         let Some(session) = self.session(applet_id) else { return };
         let Some(subscription) = session.subscriptions.get(&(context.to_string(), stream.to_string())) else { return };
         let Some(view) = session.contexts.get(context) else { return };
@@ -110,38 +105,18 @@ impl Host {
             return;
         }
         let current_url = view.url.clone();
-        let Ok(data) = RawValue::from_string(snapshot) else { return };
         let generation = self.context_view(applet_id, context).and_then(|t| self.documents.current(&t)).map_or(0, |d| d.generation);
-        let page_view = json!({ "generation": generation, "n": 0, "url": current_url });
-        let foreground = self.foreground_view(applet_id);
-        let document_id = foreground.as_ref().and_then(|f| self.documents.current(f)).map(|d| d.id.clone());
-        if let (Some(foreground), Some(document_id)) = (foreground, document_id) {
-            let event = EmitEvent {
-                kind: "event",
-                document_id: &document_id,
-                name: "page.emit",
-                data: EmitEventData {
-                    at: Some(at),
-                    cached: Some(true),
-                    context,
-                    data: &data,
-                    generation,
-                    kind: EmitKind::Snapshot,
-                    seq: 0,
-                    stream,
-                    url: &current_url,
-                    view: &page_view,
-                },
-            };
-            if let Ok(payload) = serde_json::to_string(&event) {
-                self.post_payload(&foreground, payload);
-            }
-        }
         if debug_log::on(applet_id) {
+            let bytes = serde_json::to_vec(&snapshot).map_or(0, |b| b.len());
             let age_ms = crate::host::now_ms().saturating_sub(at);
-            let host_us = started.elapsed().as_micros() as u64;
-            debug_log::host(applet_id, "store.cached", json!({ "context": context, "watch": stream, "bytes": data.get().len(), "ageMs": age_ms, "hostUs": host_us }));
+            debug_log::host(applet_id, "store.cached", json!({ "context": context, "watch": stream, "bytes": bytes, "ageMs": age_ms }));
         }
+        let message = json!({
+            "context": context, "generation": generation, "stream": stream, "kind": EmitKind::Snapshot,
+            "seq": 0, "view": { "generation": generation, "n": 0, "url": current_url }, "url": current_url,
+            "data": snapshot, "cached": true, "at": at,
+        });
+        self.foreground_event(applet_id, "page.emit", message);
     }
 
     /// A message of the page's watch stream: a snapshot with data, an error or a patch makes the
