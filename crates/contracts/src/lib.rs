@@ -107,8 +107,8 @@ impl TryFrom<String> for Role {
 // ---------------------------------------------------------------------------------------------
 // Shell events and commands
 
-/// What a debug log's first line says about the app, its WebView and the phone. A shell that
-/// does not send a field leaves it empty or zero.
+/// What a debug log's first line says about the app, its WebView and the phone, and the phone's
+/// memory, which sets its device class. A shell that does not send a field leaves it empty or zero.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DeviceInfo {
@@ -119,6 +119,8 @@ pub struct DeviceInfo {
     pub model: String,
     pub android_release: String,
     pub sdk: u32,
+    /// The phone's total memory in bytes (`ActivityManager.MemoryInfo.totalMem`); 0 when unknown.
+    pub total_memory: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

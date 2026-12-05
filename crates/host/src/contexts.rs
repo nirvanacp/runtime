@@ -336,7 +336,7 @@ pub struct Resume {
 /// Process-level state.
 #[derive(Default)]
 pub struct Contexts {
-    /// The live applets, by applet id: at most `LIVE_APPLETS_MAX`.
+    /// The live applets, by applet id: at most `Host::live_applets_max`.
     pub sessions: BTreeMap<String, Session>,
     /// Resume targets of retired applets, by applet id.
     pub resumes: HashMap<String, Resume>,
