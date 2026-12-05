@@ -80,7 +80,10 @@ fn discardable(session: &Session, id: &str, context: &ContextView, now: u64) -> 
 impl Host {
     /// Sends the shell each context's level when it changed, and wakes the host when the next
     /// level can drop. Runs after every shell event. A page that wakes from rest is asked for a
-    /// fresh snapshot of each watch open in it, since a resting page may have missed its changes. A raise goes before the event's other
+    /// fresh snapshot of each watch open in it, since a resting page may have missed its changes,
+    /// unless it wakes for a load or a navigation: the watches open in it belong to the screen it
+    /// leaves, and the page's own change after the move, or the new document's open, brings fresh
+    /// values. A raise goes before the event's other
     /// commands, so the page is awake when a call, a load or an input reaches it; a drop goes after.
     pub fn refresh_activity(&mut self, now: u64) {
         if self.activity_off {
@@ -114,7 +117,8 @@ impl Host {
                     let view = ViewRef { applet_id: session.applet_id.clone(), role: Role::Context(id.clone()) };
                     let command = ShellCommand::SetActivity { view, level: wanted };
                     if wanted > current { raised.push(command) } else { lowered.push(command) }
-                    if current == ActivityLevel::Resting {
+                    let moving = context.navigating_since.is_some() || now < context.loading_until_ms;
+                    if current == ActivityLevel::Resting && !moving {
                         woken.push((session.applet_id.clone(), id.clone()));
                     }
                 }
@@ -808,6 +812,28 @@ pub(crate) mod tests {
         host.out.clear();
         host.refresh_activity(5_000);
         assert_eq!(resyncs(&host.out), 1);
+    }
+
+    #[test]
+    fn a_page_that_wakes_for_a_navigation_does_not_read_the_left_screen_again() {
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 0);
+        host.documents.bind(&view("a"), "https://example.com/a", true, false);
+        host.watch_subscribe(APPLET, "a".into(), "home".into(), json!({ "list": "rows" }), None, false, 0).expect("subscribe");
+        host.session_mut(APPLET).expect("session").calls.clear();
+        let resyncs = |out: &[ShellCommand]| out.iter().filter(|c| serde_json::to_string(c).is_ok_and(|s| s.contains("watch.resync"))).count();
+        let context = host.context_mut(APPLET, "a").expect("context");
+        (context.level, context.loading_until_ms, context.awake_until_ms) = (Some(ActivityLevel::Resting), 0, 0);
+        host.begin_load(&view("a"), 5_000);
+        host.out.clear();
+        host.refresh_activity(5_000);
+        assert_eq!(host.context_mut(APPLET, "a").expect("context").level, Some(ActivityLevel::Awake));
+        assert_eq!(resyncs(&host.out), 0, "a load wakes the page");
+        let context = host.context_mut(APPLET, "a").expect("context");
+        (context.level, context.loading_until_ms, context.navigating_since) = (Some(ActivityLevel::Resting), 0, Some(5_000));
+        host.out.clear();
+        host.refresh_activity(5_000);
+        assert_eq!(resyncs(&host.out), 0, "the site's own navigation wakes the page");
     }
 
     #[test]
