@@ -388,7 +388,7 @@ impl Host {
                 self.out.push(ShellCommand::PostNotification { applet_id, id, title, body, url });
                 Outcome::Now(Ok(json!({ "posted": true })))
             }
-            Call::ContextNavigate { id, url, mode, same_document } => {
+            Call::ContextNavigate { id, url, mode, same_document, link_hint } => {
                 let Some(target) = self.context_view(applet_id, &id) else { return unknown_context(&id) };
                 // Any http or https origin: an undeclared one presents as website.
                 let Some(url) = web_url(&url) else {
@@ -415,7 +415,7 @@ impl Host {
                 if !here {
                     self.begin_load(&target, now);
                 }
-                self.out.push(ShellCommand::LoadUrl { view: target, url, mode, same_document });
+                self.out.push(ShellCommand::LoadUrl { view: target, url, mode, same_document, link_hint });
                 ok()
             }
             Call::ContextBack { id, steps } => {
@@ -942,6 +942,20 @@ mod tests {
         assert_eq!(host.context_mut(APPLET, "a").expect("context").loading_until_ms, 0);
         assert_eq!(navigate(&mut host, "https://example.com/post/1"), Some(true));
         assert!(host.context_mut(APPLET, "a").expect("context").loading_until_ms > 0);
+    }
+
+    #[test]
+    fn the_link_hint_reaches_the_shell_and_stays_off_the_wire_when_absent() {
+        let mut host = bound_host();
+        let mut hint = |params: Value| {
+            let commands = foreground_call(&mut host, "context.navigate", params);
+            let load = commands.into_iter().find(|c| matches!(c, ShellCommand::LoadUrl { .. })).expect("load");
+            serde_json::to_value(load).expect("json").get("linkHint").cloned()
+        };
+        let url = "https://example.com/post/1";
+        assert_eq!(hint(json!({ "id": "a", "url": url, "sameDocument": true, "linkHint": "absent" })), Some(json!("absent")));
+        assert_eq!(hint(json!({ "id": "a", "url": url, "sameDocument": true, "linkHint": "present" })), Some(json!("present")));
+        assert_eq!(hint(json!({ "id": "a", "url": url, "sameDocument": true })), None);
     }
 
     #[test]

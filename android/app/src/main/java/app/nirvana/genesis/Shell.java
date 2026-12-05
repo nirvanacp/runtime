@@ -348,13 +348,14 @@ final class Shell implements Views.Listener, Ui.Actions {
      * `push` first lets the page follow its own link to the URL, and loads the URL when the page
      * shows no such link or does not take the click. `replace` swaps the current history entry
      * through the page, falling back to a push when it cannot run script. `sameDocument` asks the
-     * page to route to the URL itself, falling back to a load; see `WebsitePage.route`.
+     * page to route to the URL itself, falling back to a load; see `WebsitePage.route`. `linkHint` is
+     * the applet's `absent` or `present` for the route's link step, or null.
      */
-    void loadUrl(JSONObject ref, String url, String mode, boolean sameDocument) {
+    void loadUrl(JSONObject ref, String url, String mode, boolean sameDocument, String linkHint) {
         Views.Page page = pages.get(key(ref));
         if (page == null) return;
         page.tab.afterRestore(() -> {
-            if (sameDocument) page.tab.route(url, "replace".equals(mode));
+            if (sameDocument) page.tab.route(url, "replace".equals(mode), linkHint);
             else if ("replace".equals(mode)) page.tab.replace(url);
             else page.tab.followLink(url);
         });

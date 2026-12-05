@@ -459,6 +459,15 @@ pub enum NavigateMode {
     Replace,
 }
 
+/// What the applet knows of the page's own link to a `context.navigate` URL. `absent` lets the
+/// shell's route skip the link step; `present`, or no hint, keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LinkHint {
+    Absent,
+    Present,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StatusKind {
@@ -516,6 +525,9 @@ pub enum ShellCommand {
         mode: NavigateMode,
         #[serde(default)]
         same_document: bool,
+        /// The applet's hint for the link step of the page's route; absent when it gave none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link_hint: Option<LinkHint>,
     },
     /// Hides the splash of `applet_id`'s window.
     RevealForeground { applet_id: Option<String> },
@@ -1394,6 +1406,9 @@ pub enum Call {
         /// The applet asks the page to route inside its document. The shell falls back to a load.
         #[serde(default)]
         same_document: bool,
+        /// Whether the page shows its own link to `url`. Optional; an older Genesis ignores it.
+        #[serde(default)]
+        link_hint: Option<LinkHint>,
     },
     /// Goes back `steps` entries (1 when absent).
     #[serde(rename = "context.back")]
