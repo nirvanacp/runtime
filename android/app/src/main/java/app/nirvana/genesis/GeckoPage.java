@@ -60,6 +60,8 @@ final class GeckoPage implements WebsitePage {
     private final GeckoView view;
     /** The level last applied; a new page is awake. */
     private String level = "awake";
+    /** The page skips images, media and fonts while covered; see `assets/genesis-gecko/background.js`. */
+    private boolean light;
     private final Handler main = new Handler(Looper.getMainLooper());
     /** Loads asked for before the bridge extension was ready, in order. */
     private List<Runnable> waiting = new ArrayList<>();
@@ -427,8 +429,27 @@ final class GeckoPage implements WebsitePage {
         else if (url != null) session.loadUri(url);
     }
 
-    /** GeckoView has no per-page switch for images, so its pages always load in full. */
-    @Override public void setLight(boolean on) {}
+    /**
+     * The bridge extension's background script blocks the requests of a light page's tab, by type
+     * (`BLOCKED_TYPES` there). The tab stays light across its documents; a lift lets the shown
+     * document's later requests load, and the page loads what it asks for again.
+     */
+    @Override public void setLight(boolean on) {
+        if (on == light) return;
+        light = on;
+        postLight();
+    }
+
+    /**
+     * Tells the current document's bridge whether the tab is light. The answer comes back as a
+     * `blocked` message with the counts blocked since the last report. A page between documents
+     * sends it when the next document's bridge connects.
+     */
+    private void postLight() {
+        if (port == null) return;
+        try { port.postMessage(new JSONObject().put("type", "light").put("on", light)); }
+        catch (JSONException ignored) { /* Unreachable for a boolean. */ }
+    }
 
     /** The runtime follows Android's font size and appearance for every page. */
     @Override public void configurationChanged() {}
@@ -501,6 +522,8 @@ final class GeckoPage implements WebsitePage {
             // document before the agent's first message, as WebView's onPageStarted guarantees.
             documentStarted(connected.sender.url);
             bound = startScript != null && page.origins.contains(Views.origin(connected.sender.url));
+            // Each document of a light page reports what the one before it blocked.
+            if (light) postLight();
             connected.setDelegate(new WebExtension.PortDelegate() {
                 @Override public void onPortMessage(Object message, WebExtension.Port from) {
                     if (from == port && message instanceof JSONObject) received((JSONObject) message);
@@ -529,6 +552,7 @@ final class GeckoPage implements WebsitePage {
                 else listener.documentMessage(page, data);
             }
             case "windowLink" -> windowLink(message.optString("url"));
+            case "blocked" -> logBlocked(message.optJSONObject("counts"));
             case "followed" -> {
                 if (message.optInt("id") != followed || following == null) return;
                 Consumer<JSONObject> result = following;
@@ -543,6 +567,20 @@ final class GeckoPage implements WebsitePage {
             }
             default -> { /* An older content script's message; nothing to do. */ }
         }
+    }
+
+    /** The requests a light page blocked, by type: counts only, never URLs. */
+    private void logBlocked(JSONObject counts) {
+        if (!DebugLog.any || counts == null) return;
+        JSONObject types = new JSONObject();
+        for (String type : new String[] {"image", "imageset", "media", "font", "telemetry"}) {
+            int count = counts.optInt(type);
+            if (count <= 0) continue;
+            try { types.put(type, count); }
+            catch (JSONException ignored) { /* Unreachable for a number. */ }
+        }
+        if (types.length() == 0) return;
+        DebugLog.log(page.ref.optString("appletId"), "view.blocked", "role", page.ref.optString("role"), "counts", types);
     }
 
     /**
