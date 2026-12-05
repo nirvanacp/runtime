@@ -16,6 +16,10 @@ pub const LOAD_TAIL_MS: u64 = 3_000;
 pub const CALL_TAIL_MS: u64 = 2_500;
 /// An `awake` hold drops to `running` after this long.
 pub const HOLD_AWAKE_MAX_MS: u64 = 30_000;
+/// A page a hold alone woke from rest reads its open watches again this long after the wake,
+/// unless a load or a navigation starts first: a press holds the page awake as the finger comes
+/// down, and the open on the lift navigates away from the screen the read would be for.
+pub const HOLD_WAKE_RESYNC_MS: u64 = 600;
 /// The next waiting context starts this long after the first context's first commit when that
 /// context has no open watch, unless the release of its awake hold starts it sooner, so it does
 /// not load alongside the first page.
@@ -83,7 +87,8 @@ impl Host {
     /// fresh snapshot of each watch open in it, since a resting page may have missed its changes,
     /// unless it wakes for a load or a navigation: the watches open in it belong to the screen it
     /// leaves, and the page's own change after the move, or the new document's open, brings fresh
-    /// values. A raise goes before the event's other
+    /// values. A page that only a hold woke, such as a press's, reads them `HOLD_WAKE_RESYNC_MS`
+    /// later, unless a load or a navigation starts first. A raise goes before the event's other
     /// commands, so the page is awake when a call, a load or an input reaches it; a drop goes after.
     pub fn refresh_activity(&mut self, now: u64) {
         if self.activity_off {
@@ -109,6 +114,7 @@ impl Host {
                     }
                 }
                 let wanted = wanted_level(context, suspended, busy.is_some(), now);
+                let moving = context.navigating_since.is_some() || now < context.loading_until_ms;
                 if wanted != current {
                     context.level = Some(wanted);
                     if debug_log::on(&session.applet_id) {
@@ -117,14 +123,23 @@ impl Host {
                     let view = ViewRef { applet_id: session.applet_id.clone(), role: Role::Context(id.clone()) };
                     let command = ShellCommand::SetActivity { view, level: wanted };
                     if wanted > current { raised.push(command) } else { lowered.push(command) }
-                    let moving = context.navigating_since.is_some() || now < context.loading_until_ms;
                     if current == ActivityLevel::Resting && !moving {
-                        woken.push((session.applet_id.clone(), id.clone()));
+                        match busy.is_none() && now >= context.awake_until_ms {
+                            true => context.resync_at_ms = now + HOLD_WAKE_RESYNC_MS,
+                            false => woken.push((session.applet_id.clone(), id.clone())),
+                        }
                     }
+                }
+                if context.resync_at_ms > 0 && (moving || wanted == ActivityLevel::Resting) {
+                    context.resync_at_ms = 0;
+                } else if context.resync_at_ms > 0 && now >= context.resync_at_ms {
+                    context.resync_at_ms = 0;
+                    woken.push((session.applet_id.clone(), id.clone()));
                 }
                 if !suspended {
                     let hold_end = context.hold.filter(|(level, _)| *level == ActivityLevel::Awake).map(|(_, until)| until);
-                    let ends = [Some(context.awake_until_ms), Some(context.loading_until_ms), hold_end];
+                    let resync = Some(context.resync_at_ms).filter(|at| *at > 0);
+                    let ends = [Some(context.awake_until_ms), Some(context.loading_until_ms), hold_end, resync];
                     let soonest = ends.into_iter().flatten().filter(|at| *at > now).min();
                     next_drop = [next_drop, soonest].into_iter().flatten().min();
                 }
@@ -906,6 +921,39 @@ pub(crate) mod tests {
         host.out.clear();
         host.refresh_activity(5_000);
         assert_eq!(resyncs(&host.out), 0, "the site's own navigation wakes the page");
+    }
+
+    #[test]
+    fn a_page_a_press_wakes_reads_again_only_when_no_navigation_follows() {
+        let mut host = live_host();
+        host.start_context(APPLET, "a", 0);
+        host.documents.bind(&view("a"), "https://example.com/a", true, false);
+        host.watch_subscribe(APPLET, "a".into(), "home".into(), json!({ "list": "rows" }), None, false, 0).expect("subscribe");
+        host.session_mut(APPLET).expect("session").calls.clear();
+        let resyncs = |out: &[ShellCommand]| out.iter().filter(|c| serde_json::to_string(c).is_ok_and(|s| s.contains("watch.resync"))).count();
+        let rest = |host: &mut Host| {
+            let context = host.context_mut(APPLET, "a").expect("context");
+            (context.level, context.loading_until_ms, context.awake_until_ms, context.busy_tail_ms) = (Some(ActivityLevel::Resting), 0, 0, 0);
+        };
+        rest(&mut host);
+        host.hold(APPLET, "a", Some(ActivityLevel::Awake), 5_000);
+        host.out.clear();
+        host.refresh_activity(5_000);
+        assert_eq!(host.context_mut(APPLET, "a").expect("context").level, Some(ActivityLevel::Awake));
+        assert_eq!(resyncs(&host.out), 0, "the read waits for a navigation that may follow");
+        host.begin_load(&view("a"), 5_200);
+        host.refresh_activity(5_200);
+        host.refresh_activity(5_000 + HOLD_WAKE_RESYNC_MS);
+        assert_eq!(resyncs(&host.out), 0, "the press opened something: the left screen is not read");
+        host.hold(APPLET, "a", None, 5_300);
+        rest(&mut host);
+        host.hold(APPLET, "a", Some(ActivityLevel::Awake), 9_000);
+        host.out.clear();
+        host.refresh_activity(9_000);
+        host.refresh_activity(9_000 + HOLD_WAKE_RESYNC_MS - 1);
+        assert_eq!(resyncs(&host.out), 0);
+        host.refresh_activity(9_000 + HOLD_WAKE_RESYNC_MS);
+        assert_eq!(resyncs(&host.out), 1, "a press that opened nothing reads the screen again");
     }
 
     #[test]
