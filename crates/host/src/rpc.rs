@@ -1,6 +1,6 @@
 //! Document messages: handshake, role authorization and method dispatch.
 use crate::{
-    contexts::{CallHandle, InputBudget, CALL_INPUTS_MAX, PACED_OPS},
+    contexts::{CallHandle, InputBudget, TurnValue, CALL_INPUTS_MAX, PACED_OPS},
     debug_log,
     documents::PendingOp,
     host::Host,
@@ -135,6 +135,17 @@ fn read_nothing(data: &BTreeMap<String, &RawValue>) -> bool {
         None => data.get("value").is_none_or(|v| v.get() == "null"),
     };
     ready && empty
+}
+
+/// What a snapshot says about the first page's eager turn: an `order` with rows or without, or
+/// a single value, which counts only when it is neither null nor false.
+fn snapshot_turn(data: &BTreeMap<String, &RawValue>) -> TurnValue {
+    match data.get("order") {
+        Some(order) if array_len(order).is_some_and(|n| n > 0) => TurnValue::Rows,
+        Some(_) => TurnValue::NoRows,
+        None if data.get("value").is_some_and(|v| !matches!(v.get(), "null" | "false")) => TurnValue::Value,
+        None => TurnValue::Nothing,
+    }
 }
 
 /// Records in a patch's `upsert`, an object or an array.
@@ -388,7 +399,7 @@ impl Host {
                 self.out.push(ShellCommand::PostNotification { applet_id, id, title, body, url });
                 Outcome::Now(Ok(json!({ "posted": true })))
             }
-            Call::ContextNavigate { id, url, mode, same_document } => {
+            Call::ContextNavigate { id, url, mode, same_document, link_hint } => {
                 let Some(target) = self.context_view(applet_id, &id) else { return unknown_context(&id) };
                 // Any http or https origin: an undeclared one presents as website.
                 let Some(url) = web_url(&url) else {
@@ -415,7 +426,7 @@ impl Host {
                 if !here {
                     self.begin_load(&target, now);
                 }
-                self.out.push(ShellCommand::LoadUrl { view: target, url, mode, same_document });
+                self.out.push(ShellCommand::LoadUrl { view: target, url, mode, same_document, link_hint });
                 ok()
             }
             Call::ContextBack { id, steps } => {
@@ -558,7 +569,7 @@ impl Host {
                     return unknown_context(id);
                 }
                 if let Some(session) = self.session_mut(applet_id) {
-                    session.active = id.clone();
+                    session.set_active(id.clone(), now);
                 }
                 if let Some(id) = id {
                     self.start_context(applet_id, &id, now);
@@ -811,15 +822,26 @@ impl Host {
         let EmitParams { stream, kind, seq, view: page_view, url, data } = params;
         // The same bytes measure the message here and carry it to the store.
         let size = data.get().len();
-        let mut nothing = false;
+        let (mut nothing, mut turn) = (false, TurnValue::Nothing);
         match kind {
             EmitKind::Snapshot if size > self.limits.page_max_bytes => {
                 return error(ErrorCode::PageTooLarge, "The snapshot is too large");
             }
-            EmitKind::Snapshot => nothing = fields(data).is_some_and(|f| read_nothing(&f)),
+            EmitKind::Snapshot => {
+                if let Some(f) = fields(data) {
+                    (nothing, turn) = (read_nothing(&f), snapshot_turn(&f));
+                }
+            }
             EmitKind::Patch => {
-                if size > self.limits.patch_max_bytes || fields(data).map_or(0, |f| upsert_records(&f)) > self.limits.patch_records_max {
+                let records = match size > self.limits.patch_max_bytes {
+                    true => None,
+                    false => Some(fields(data).map_or(0, |f| upsert_records(&f))),
+                };
+                let Some(records) = records.filter(|n| *n <= self.limits.patch_records_max) else {
                     return error(ErrorCode::PatchTooLarge, "The patch is too large");
+                };
+                if records > 0 {
+                    turn = TurnValue::Rows;
                 }
             }
             EmitKind::Status => {}
@@ -830,7 +852,7 @@ impl Host {
         {
             context.last_view = Some(page_view.clone());
         }
-        self.watch_emitted(&view.applet_id, id, &stream, kind, seq, &page_view, &url, nothing, data.get().as_bytes());
+        self.watch_emitted(&view.applet_id, id, &stream, kind, seq, &page_view, &url, nothing, turn, data.get().as_bytes());
         if debug_log::on(&view.applet_id) {
             debug_log::host(&view.applet_id, "page.emit", json!({ "context": id, "kind": kind, "bytes": size }));
         }
@@ -942,6 +964,20 @@ mod tests {
         assert_eq!(host.context_mut(APPLET, "a").expect("context").loading_until_ms, 0);
         assert_eq!(navigate(&mut host, "https://example.com/post/1"), Some(true));
         assert!(host.context_mut(APPLET, "a").expect("context").loading_until_ms > 0);
+    }
+
+    #[test]
+    fn the_link_hint_reaches_the_shell_and_stays_off_the_wire_when_absent() {
+        let mut host = bound_host();
+        let mut hint = |params: Value| {
+            let commands = foreground_call(&mut host, "context.navigate", params);
+            let load = commands.into_iter().find(|c| matches!(c, ShellCommand::LoadUrl { .. })).expect("load");
+            serde_json::to_value(load).expect("json").get("linkHint").cloned()
+        };
+        let url = "https://example.com/post/1";
+        assert_eq!(hint(json!({ "id": "a", "url": url, "sameDocument": true, "linkHint": "absent" })), Some(json!("absent")));
+        assert_eq!(hint(json!({ "id": "a", "url": url, "sameDocument": true, "linkHint": "present" })), Some(json!("present")));
+        assert_eq!(hint(json!({ "id": "a", "url": url, "sameDocument": true })), None);
     }
 
     #[test]

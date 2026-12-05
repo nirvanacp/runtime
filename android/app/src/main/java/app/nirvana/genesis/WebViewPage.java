@@ -55,16 +55,24 @@ final class WebViewPage implements WebsitePage {
      * Answers 2 when the page's script prevented the click's default, or stopped the click before
      * the window, which leaves the page to route or follow the link itself. Otherwise the click is
      * cancelled before the link moves, and the shell loads the URL itself: 1 when the page has the
-     * link, 0 when it has none.
+     * link, 0 when it has none. Links written as the URL's path or the whole URL are tried before
+     * a scan of every link, which costs a long page much more.
      */
     private static final String FOLLOW_LINK = """
         (function (target) {
           try {
             var url = new URL(target);
             if (url.origin !== location.origin) return 0;
-            var link = Array.prototype.find.call(document.querySelectorAll("a[href]"), function (a) {
+            var fits = function (a) {
               return a.href === url.href && (!a.target || a.target === "_self") && !a.hasAttribute("download");
-            });
+            };
+            var link;
+            if (window.CSS && CSS.escape) {
+              var local = url.pathname + url.search + url.hash;
+              var exact = 'a[href="' + CSS.escape(local) + '"], a[href="' + CSS.escape(url.href) + '"]';
+              link = Array.prototype.find.call(document.querySelectorAll(exact), fits);
+            }
+            if (!link) link = Array.prototype.find.call(document.querySelectorAll("a[href]"), fits);
             if (!link) return 0;
             var taken = false;
             var reached = false;
@@ -160,6 +168,8 @@ final class WebViewPage implements WebsitePage {
     private int moves;
     /** The id of the latest `route`; a step of an earlier one, or one a later load, move or reload overtook, stops. */
     private int routing;
+    /** The latest `route`'s link hint, for its debug log; null when the applet gave none. */
+    private String routeHint;
     /** Counts documents started, so a `route` step can see that the site answered with a load of its own. */
     private int documents;
     private boolean destroyed;
@@ -292,24 +302,25 @@ final class WebViewPage implements WebsitePage {
     }
 
     /** Each step waits ROUTE_ANSWER_MS from its script's callback, as followLink and go() count. */
-    @Override public void route(String url, boolean replace) {
+    @Override public void route(String url, boolean replace, String linkHint) {
         int id = ++routing;
         int docs = documents;
-        if (replace) { routeHistory(id, url, true, docs); return; }
+        routeHint = linkHint;
+        if (!WebsitePage.tryLink(replace, linkHint)) { routeHistory(id, url, replace, docs); return; }
         int before = moves;
         long started = android.os.SystemClock.uptimeMillis();
         web.evaluateJavascript(FOLLOW_LINK + "(" + JSONObject.quote(url) + ")", result -> {
             if (destroyed || id != routing) return;
             boolean found = "1".equals(result) || "2".equals(result);
             if (!"2".equals(result)) {
-                WebsitePage.logLink(page, found, false, false, started);
+                WebsitePage.logLink(page, routeHint, found, false, false, started);
                 routeHistory(id, url, false, docs);
                 return;
             }
             web.postDelayed(() -> {
                 if (destroyed || id != routing) return;
                 boolean moved = moves != before;
-                WebsitePage.logLink(page, true, true, moved, started);
+                WebsitePage.logLink(page, routeHint, true, true, moved, started);
                 if (!moved) routeHistory(id, url, false, docs);
             }, ROUTE_ANSWER_MS);
         });
@@ -323,9 +334,9 @@ final class WebViewPage implements WebsitePage {
         long started = android.os.SystemClock.uptimeMillis();
         web.evaluateJavascript(ROUTE + "(" + JSONObject.quote(url) + ", " + replace + ")", result -> {
             if (destroyed || id != routing) return;
-            if ("2".equals(result) || documents != docs) { WebsitePage.logRoute(page, "history", true, started); return; }
+            if ("2".equals(result) || documents != docs) { WebsitePage.logRoute(page, "history", routeHint, true, started); return; }
             if (!"1".equals(result)) {
-                WebsitePage.logRoute(page, "history", false, started);
+                WebsitePage.logRoute(page, "history", routeHint, false, started);
                 routeLoad(url, replace, "3".equals(result));
                 return;
             }
@@ -334,7 +345,7 @@ final class WebViewPage implements WebsitePage {
                 web.evaluateJavascript(ROUTE_ANSWER, answer -> {
                     if (destroyed || id != routing) return;
                     boolean answered = "true".equals(answer) || documents != docs;
-                    WebsitePage.logRoute(page, "history", answered, started);
+                    WebsitePage.logRoute(page, "history", routeHint, answered, started);
                     if (!answered) routeLoad(url, replace, true);
                 });
             }, ROUTE_ANSWER_MS);
@@ -343,7 +354,7 @@ final class WebViewPage implements WebsitePage {
 
     /** The last step of `route`: a load that replaces the entry the history step made, if it made one. */
     private void routeLoad(String url, boolean replace, boolean changed) {
-        WebsitePage.logRoute(page, "load", false, android.os.SystemClock.uptimeMillis());
+        WebsitePage.logRoute(page, "load", routeHint, false, android.os.SystemClock.uptimeMillis());
         if (changed || replace) replace(url);
         else load(url);
     }

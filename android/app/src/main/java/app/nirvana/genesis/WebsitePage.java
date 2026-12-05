@@ -54,27 +54,37 @@ interface WebsitePage {
      * Asks the page to show `url` without a new document. `replace` swaps the current entry.
      * Falls back to a load that replaces the entry it made, so history has one entry either way.
      *
-     * The steps: the page's own link to the URL (push only), which answers when it moves within
+     * The steps: the page's own link to the URL (push only, and skipped when `linkHint` is
+     * `absent`: the applet knows the page shows no such link), which answers when it moves within
      * ROUTE_ANSWER_MS; then `history.pushState` (or `replaceState`) and a `popstate` event, which
      * answers when a node is added or removed under `<html>` within ROUTE_ANSWER_MS; then the load.
      * A later `route`, `load`, `replace`, `followLink`, `go`, `goBack` or `reload` cancels the steps
      * still waiting, so Back or Reload during the steps is never undone by their fallback load. A
      * document the site starts on its own during the steps counts as its answer.
      */
-    void route(String url, boolean replace);
+    void route(String url, boolean replace, String linkHint);
 
-    /** Writes one step of `route` to the applet's debug log: `link`, `history` or `load`. No URL. */
-    static void logRoute(Views.Page page, String step, boolean answered, long startedMs) {
+    /** Whether `route` starts with the link step: a push the applet did not mark `absent`. */
+    static boolean tryLink(boolean replace, String linkHint) {
+        return !replace && !"absent".equals(linkHint);
+    }
+
+    /**
+     * Writes one step of `route` to the applet's debug log: `link`, `history` or `load`, with the
+     * applet's link hint (null without one). No URL.
+     */
+    static void logRoute(Views.Page page, String step, String hint, boolean answered, long startedMs) {
         if (!DebugLog.any || !page.isContext()) return;
         DebugLog.log(page.ref.optString("appletId"), "context.route", "id", page.role.substring("context:".length()),
-            "step", step, "answered", answered, "ms", android.os.SystemClock.uptimeMillis() - startedMs);
+            "step", step, "hint", hint, "answered", answered, "ms", android.os.SystemClock.uptimeMillis() - startedMs);
     }
 
     /** Writes the link step of `route`: whether the page has the link and whether its script took the click. */
-    static void logLink(Views.Page page, boolean found, boolean taken, boolean answered, long startedMs) {
+    static void logLink(Views.Page page, String hint, boolean found, boolean taken, boolean answered, long startedMs) {
         if (!DebugLog.any || !page.isContext()) return;
         DebugLog.log(page.ref.optString("appletId"), "context.route", "id", page.role.substring("context:".length()),
-            "step", "link", "found", found, "taken", taken, "answered", answered, "ms", android.os.SystemClock.uptimeMillis() - startedMs);
+            "step", "link", "hint", hint, "found", found, "taken", taken, "answered", answered,
+            "ms", android.os.SystemClock.uptimeMillis() - startedMs);
     }
 
     /**

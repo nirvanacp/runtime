@@ -9,7 +9,7 @@
 //! shows it, marked `cached`, until the page's own snapshot arrives. A subscription asks again
 //! when its context navigates to another URL.
 use crate::{
-    contexts::{CallHandle, Subscription, WatchCall},
+    contexts::{CallHandle, Subscription, TurnValue, WatchCall},
     debug_log,
     host::Host,
     store,
@@ -124,18 +124,20 @@ impl Host {
     /// which the store thread parses. A snapshot that read nothing (`read_nothing`) does
     /// not: the page may not have rendered yet, so the store's answer still reaches the
     /// foreground, which holds it as it holds a kept value that came first. One the store's queue
-    /// cannot take drops the stream's value there and asks the page for a fresh snapshot.
+    /// cannot take drops the stream's value there and asks the page for a fresh snapshot. What
+    /// the message holds (`turn`) may end the turn of the context before the next waiting one
+    /// (`watch_turn`).
     #[allow(clippy::too_many_arguments)]
-    pub fn watch_emitted(&mut self, applet_id: &str, context: &str, stream: &str, kind: EmitKind, seq: u64, view: &Value, url: &str, read_nothing: bool, data: &[u8]) {
+    pub fn watch_emitted(&mut self, applet_id: &str, context: &str, stream: &str, kind: EmitKind, seq: u64, view: &Value, url: &str, read_nothing: bool, turn: TurnValue, data: &[u8]) {
         let Some(session) = self.contexts.sessions.get_mut(applet_id) else { return };
         let Some(subscription) = session.subscriptions.get_mut(&(context.to_string(), stream.to_string())) else { return };
-        if kind == EmitKind::Patch || (kind == EmitKind::Snapshot && !read_nothing) {
-            subscription.live = true;
-        }
+        let live = kind == EmitKind::Patch || (kind == EmitKind::Snapshot && !read_nothing);
+        subscription.live |= live;
+        let (spec, persist) = (subscription.fingerprint, subscription.persist);
+        self.watch_turn(applet_id, context, turn, crate::host::mono_ms());
         if self.store_off {
             return;
         }
-        let (spec, persist) = (subscription.fingerprint, subscription.persist);
         let sent = store::emit(|| store::Emit {
             key: store::Key::new(applet_id, context, stream, url),
             spec,

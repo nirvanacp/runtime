@@ -86,6 +86,8 @@ final class GeckoPage implements WebsitePage {
      * later load, move or reload raises the id, so the steps still waiting stop.
      */
     private int routing;
+    /** The latest `route`'s link hint, for its debug log; null when the applet gave none. */
+    private String routeHint;
     private Consumer<JSONObject> routed;
     /** Ends the waiting history step without the bridge's answer; null when none waits. */
     private Runnable routeEnd;
@@ -236,24 +238,25 @@ final class GeckoPage implements WebsitePage {
      * The bridge content script runs both page steps: the link step of followLink, then the
      * history step, which answers `routed` once the site changed the page or ROUTE_ANSWER_MS passed.
      */
-    @Override public void route(String url, boolean replace) {
+    @Override public void route(String url, boolean replace, String linkHint) {
         int id = ++routing;
         int docs = documents;
-        if (replace || port == null) { routeHistory(id, url, replace, docs); return; }
+        routeHint = linkHint;
+        if (!WebsitePage.tryLink(replace, linkHint) || port == null) { routeHistory(id, url, replace, docs); return; }
         int link = ++followed;
         int before = moves;
         long started = android.os.SystemClock.uptimeMillis();
         following = answer -> {
             if (destroyed || id != routing) return;
             if (!answer.optBoolean("taken")) {
-                WebsitePage.logLink(page, answer.optBoolean("found"), false, false, started);
+                WebsitePage.logLink(page, routeHint, answer.optBoolean("found"), false, false, started);
                 routeHistory(id, url, false, docs);
                 return;
             }
             main.postDelayed(() -> {
                 if (destroyed || id != routing) return;
                 boolean moved = moves != before;
-                WebsitePage.logLink(page, true, true, moved, started);
+                WebsitePage.logLink(page, routeHint, true, true, moved, started);
                 if (!moved) routeHistory(id, url, false, docs);
             }, ROUTE_ANSWER_MS);
         };
@@ -276,7 +279,7 @@ final class GeckoPage implements WebsitePage {
             routeEnd = null;
             if (destroyed || id != routing) return;
             boolean answered = answer.optBoolean("answered") || documents != docs;
-            WebsitePage.logRoute(page, "history", answered, started);
+            WebsitePage.logRoute(page, "history", routeHint, answered, started);
             if (!answered) routeLoad(url, replace, answer.optBoolean("pushed"));
         };
         if (port == null) { routed.accept(new JSONObject()); return; }
@@ -295,7 +298,7 @@ final class GeckoPage implements WebsitePage {
                 if (destroyed || id != routing || routed == null) return;
                 routed = null;
                 boolean answered = documents != docs;
-                WebsitePage.logRoute(page, "history", answered, started);
+                WebsitePage.logRoute(page, "history", routeHint, answered, started);
                 if (!answered) routeLoad(url, replace, moves != before);
             }
         };
@@ -316,7 +319,7 @@ final class GeckoPage implements WebsitePage {
     /** The last step of `route`: a load that replaces the entry the history step made, if it made one. */
     private void routeLoad(String url, boolean replace, boolean pushed) {
         routed = null;
-        WebsitePage.logRoute(page, "load", false, android.os.SystemClock.uptimeMillis());
+        WebsitePage.logRoute(page, "load", routeHint, false, android.os.SystemClock.uptimeMillis());
         if (pushed || replace) replace(url);
         else load(url);
     }
@@ -391,6 +394,7 @@ final class GeckoPage implements WebsitePage {
      */
     private void killed() {
         if (destroyed) return;
+        if (DebugLog.any) DebugLog.log(page.ref.optString("appletId"), "view.killed", "role", page.ref.optString("role"));
         long now = android.os.SystemClock.elapsedRealtime();
         kills.addLast(now);
         while (now - kills.peekFirst() > KILL_WINDOW_MS) kills.removeFirst();
@@ -410,6 +414,7 @@ final class GeckoPage implements WebsitePage {
      */
     private void revive() {
         if (!killed || destroyed) return;
+        if (DebugLog.any) DebugLog.log(page.ref.optString("appletId"), "view.revive", "role", page.ref.optString("role"));
         killed = false;
         view.releaseSession();
         if (!session.isOpen()) session.open(GeckoEngine.runtime(activity));

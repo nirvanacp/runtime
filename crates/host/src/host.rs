@@ -71,6 +71,13 @@ pub struct Host {
     pub device: DeviceInfo,
     /// When the wake the activity controller last asked for is due; 0 before the first.
     pub activity_wake_ms: u64,
+    /// No waiting context starts before this (`mono_ms`): a memory trim came less than
+    /// `EAGER_TRIM_PAUSE_MS` ago.
+    pub eager_paused_until_ms: u64,
+    /// The level of the trim that set `eager_paused_until_ms`; 0 before the first.
+    pub eager_pause_level: u32,
+    /// Applets whose start the current pause put off, logged once each.
+    pub eager_skips_logged: HashSet<String>,
     /// Watch streams (applet, context, stream) whose message the store missed, until a snapshot
     /// reaches it again.
     pub store_dirty: HashSet<(String, String, String)>,
@@ -503,7 +510,7 @@ impl Host {
         };
         if manifest.origins.iter().any(|o| applets::origin_of(o).as_deref() == Some(&origin)) {
             self.begin_load(&view, mono_ms());
-            return self.out.push(ShellCommand::LoadUrl { view, url: url.into(), mode: NavigateMode::Push, same_document: false });
+            return self.out.push(ShellCommand::LoadUrl { view, url: url.into(), mode: NavigateMode::Push, same_document: false, link_hint: None });
         }
         let others: Vec<String> = self
             .applets
@@ -688,21 +695,36 @@ impl Host {
     }
 
     /// Frees memory in steps, each from a level up: (1) the shell drops its caches at every level
-    /// from `RUNNING_LOW` but `UI_HIDDEN`; (2) at `RUNNING_CRITICAL` and from `MODERATE`, every idle
-    /// covered page is discarded; (3) from `MODERATE`, every suspended applet but the last used
+    /// from `RUNNING_LOW` but `UI_HIDDEN`; (2) at `RUNNING_CRITICAL` the idle covered pages the user
+    /// never saw are discarded, or when there is none the one seen longest ago (`discard_first`),
+    /// and from `MODERATE` every idle covered page is, in that order (`discard_idle`); the page of
+    /// the tab the user left last stays while its applet is in front; (3) from `MODERATE`, every suspended applet but the last used
     /// retires to its resume target; (4) at `COMPLETE` the last used one does too, if it is
     /// suspended, once it has been suspended for `TRIM_COMPLETE_RETIRE_MS`: before that a wake
     /// retires it then, if it is still suspended. The last used applet is the resumed one, else the
-    /// one suspended last. A resumed applet never retires.
+    /// one suspended last. A resumed applet never retires. At `RUNNING_LOW` and `RUNNING_CRITICAL`,
+    /// which come while the app runs, no waiting context starts for `EAGER_TRIM_PAUSE_MS`; the
+    /// higher levels come in the background and pause nothing, so a return starts on time.
     pub(crate) fn trim_memory(&mut self, level: u32) {
         if level < TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN {
             return;
         }
         let live: Vec<String> = self.contexts.sessions.keys().cloned().collect();
+        // A page started now would add to the pressure; the ones due start once it has passed.
+        if matches!(level, TRIM_MEMORY_RUNNING_LOW | TRIM_MEMORY_RUNNING_CRITICAL) {
+            let pause_ms = crate::activity::EAGER_TRIM_PAUSE_MS;
+            self.eager_paused_until_ms = mono_ms() + pause_ms;
+            self.eager_pause_level = level;
+            self.eager_skips_logged.clear();
+            for applet_id in live.iter().filter(|id| debug_log::on(id)) {
+                debug_log::host(applet_id, "context.startsPaused", json!({ "level": level, "ms": pause_ms, "until": now_ms() + pause_ms }));
+            }
+        }
         self.out.push(ShellCommand::TrimCaches);
-        let discarded = match level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE {
-            true => self.discard_idle(mono_ms()),
-            false => 0,
+        let discarded = match level {
+            TRIM_MEMORY_RUNNING_CRITICAL => self.discard_first(mono_ms()),
+            level if level >= TRIM_MEMORY_MODERATE => self.discard_idle(mono_ms()),
+            _ => 0,
         };
         let mut retired = 0;
         if level >= TRIM_MEMORY_MODERATE {
@@ -777,6 +799,11 @@ impl Host {
         }
         let applet_id = session.applet_id.clone();
         let previous = session.revealed.replace(context_id.into());
+        let now = mono_ms();
+        session.mark_shown(context_id, now);
+        if let Some(previous) = &previous {
+            session.mark_shown(previous, now);
+        }
         if previous.is_some() {
             self.out.push(ShellCommand::CoverContext { applet_id: Some(applet_id.clone()) });
         }
@@ -790,6 +817,7 @@ impl Host {
     pub fn cover(&mut self, applet_id: &str) {
         let Some(session) = self.session_mut(applet_id) else { return };
         if let Some(previous) = session.revealed.take() {
+            session.mark_shown(&previous, mono_ms());
             let applet_id = session.applet_id.clone();
             self.out.push(ShellCommand::CoverContext { applet_id: Some(applet_id.clone()) });
             self.set_light(&applet_id, &previous, true);
