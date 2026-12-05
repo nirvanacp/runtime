@@ -284,7 +284,9 @@ impl Host {
             // Once per applet and pause: the check runs on every event.
             for (applet_id, reason) in applets {
                 if debug_log::on(&applet_id) && self.eager_skips_logged.insert(applet_id.clone()) {
-                    let data = json!({ "reason": reason.as_str(), "pausedMs": self.eager_paused_until_ms - now });
+                    let paused_ms = self.eager_paused_until_ms - now;
+                    let trim_ago_ms = EAGER_TRIM_PAUSE_MS.saturating_sub(paused_ms);
+                    let data = json!({ "reason": reason.as_str(), "pausedMs": paused_ms, "level": self.eager_pause_level, "trimAgoMs": trim_ago_ms });
                     debug_log::host(&applet_id, "context.startSkipped", data);
                 }
             }
