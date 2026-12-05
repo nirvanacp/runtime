@@ -236,8 +236,9 @@ pub enum ShellEvent {
     StorageCompleted { payload: String },
     /// A watch value the store thread kept, for the subscription `serial` that asked for it,
     /// relayed by the shell to the UI thread. `url` is the page it was read from, without its
-    /// fragment, and `at` the epoch milliseconds of its last change.
-    StoreCached { applet_id: String, context: String, stream: String, serial: u64, url: String, at: u64, snapshot: Value },
+    /// fragment, and `at` the epoch milliseconds of its last change. `snapshot` is the value's
+    /// JSON as text, so neither the shell nor the host builds the value to forward it.
+    StoreCached { applet_id: String, context: String, stream: String, serial: u64, url: String, at: u64, snapshot: String },
     /// The store thread missed a message of the stream and dropped the value it kept, relayed by
     /// the shell to the UI thread. The host asks the page for a fresh snapshot.
     StoreResync { applet_id: String, context: String, stream: String },

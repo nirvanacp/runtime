@@ -262,10 +262,10 @@ struct Entry {
 impl Entry {
     /// The value a lookup is answered with, and when it last changed: the value itself when it
     /// has data, or else the one with data it replaced.
-    fn cached(&self) -> Option<(Value, u64)> {
+    fn cached(&self) -> Option<(&Value, u64)> {
         match &self.snapshot {
-            Some(snapshot) if !empty(snapshot) => Some((snapshot.clone(), self.at)),
-            _ => self.before.clone(),
+            Some(snapshot) if !empty(snapshot) => Some((snapshot, self.at)),
+            _ => self.before.as_ref().map(|(snapshot, at)| (snapshot, *at)),
         }
     }
 
@@ -405,6 +405,7 @@ impl Store {
         let entry = self.values.get_mut(&key).filter(|e| e.spec == spec)?;
         entry.used = self.clock;
         let (snapshot, at) = entry.cached()?;
+        let snapshot = serde_json::to_string(snapshot).ok()?;
         let Key { applet_id, context, stream, url } = key;
         Some(ShellEvent::StoreCached { applet_id, context, stream, serial, url, at, snapshot })
     }
@@ -636,7 +637,7 @@ mod tests {
 
     fn cached_order(store: &mut Store) -> Option<Value> {
         match store.get(Key::new("a", "c", "home", "https://example.com/home"), 1, 1)? {
-            ShellEvent::StoreCached { snapshot, .. } => snapshot.get("order").cloned(),
+            ShellEvent::StoreCached { snapshot, .. } => serde_json::from_str::<Value>(&snapshot).ok()?.get("order").cloned(),
             _ => None,
         }
     }
