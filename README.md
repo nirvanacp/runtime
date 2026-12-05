@@ -126,8 +126,8 @@ Genesis needs Android 8.0 (API 26) or later. Pick the APK from the [Genesis rele
 
 | You want to | Install | Package |
 | --- | --- | --- |
-| Use applets, or test released applets as users get them | `genesis-0.3.0.apk` | `app.nirvana.genesis` |
-| Build applets and install your own builds over `adb` | `genesis-0.3.0-developer.apk` (Genesis Dev) | `app.nirvana.genesis.dev` |
+| Use applets, or test released applets as users get them | `genesis-0.3.1.apk` | `app.nirvana.genesis` |
+| Build applets and install your own builds over `adb` | `genesis-0.3.1-developer.apk` (Genesis Dev) | `app.nirvana.genesis.dev` |
 
 The two install side by side, each with its own applets and data. Install with `adb -s <serial> install <file>`, or open the APK on the phone and allow installs from that source.
 
