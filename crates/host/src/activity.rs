@@ -556,6 +556,10 @@ pub(crate) mod tests {
         host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
         assert_eq!(created(&std::mem::take(&mut host.out)), ["b"], "a trim below 10 pauses nothing");
         host.context_committed(APPLET, "b", now + EAGER_AFTER_COMMIT_MS);
+        for background in [40, 60, 80] {
+            host.trim_memory(background);
+            assert_eq!(host.eager_paused_until_ms, 0, "a background trim at {background} pauses nothing");
+        }
         host.trim_memory(10);
         host.out.clear();
         host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);

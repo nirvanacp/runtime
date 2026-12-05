@@ -714,15 +714,18 @@ impl Host {
     /// retires to its resume target; (4) at `COMPLETE` the last used one does too, if it is
     /// suspended, once it has been suspended for `TRIM_COMPLETE_RETIRE_MS`: before that a wake
     /// retires it then, if it is still suspended. The last used applet is the resumed one, else the
-    /// one suspended last. A resumed applet never retires. At each of these levels no waiting
-    /// context starts for `EAGER_TRIM_PAUSE_MS`.
+    /// one suspended last. A resumed applet never retires. At `RUNNING_LOW` and `RUNNING_CRITICAL`,
+    /// which come while the app runs, no waiting context starts for `EAGER_TRIM_PAUSE_MS`; the
+    /// higher levels come in the background and pause nothing, so a return starts on time.
     pub(crate) fn trim_memory(&mut self, level: u32) {
         if level < TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN {
             return;
         }
         let live: Vec<String> = self.contexts.sessions.keys().cloned().collect();
         // A page started now would add to the pressure; the ones due start once it has passed.
-        self.eager_paused_until_ms = mono_ms() + crate::activity::EAGER_TRIM_PAUSE_MS;
+        if matches!(level, TRIM_MEMORY_RUNNING_LOW | TRIM_MEMORY_RUNNING_CRITICAL) {
+            self.eager_paused_until_ms = mono_ms() + crate::activity::EAGER_TRIM_PAUSE_MS;
+        }
         self.out.push(ShellCommand::TrimCaches);
         let discarded = match level {
             TRIM_MEMORY_RUNNING_CRITICAL => self.discard_first(mono_ms()),
