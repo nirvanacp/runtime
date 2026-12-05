@@ -55,16 +55,24 @@ final class WebViewPage implements WebsitePage {
      * Answers 2 when the page's script prevented the click's default, or stopped the click before
      * the window, which leaves the page to route or follow the link itself. Otherwise the click is
      * cancelled before the link moves, and the shell loads the URL itself: 1 when the page has the
-     * link, 0 when it has none.
+     * link, 0 when it has none. Links written as the URL's path or the whole URL are tried before
+     * a scan of every link, which costs a long page much more.
      */
     private static final String FOLLOW_LINK = """
         (function (target) {
           try {
             var url = new URL(target);
             if (url.origin !== location.origin) return 0;
-            var link = Array.prototype.find.call(document.querySelectorAll("a[href]"), function (a) {
+            var fits = function (a) {
               return a.href === url.href && (!a.target || a.target === "_self") && !a.hasAttribute("download");
-            });
+            };
+            var link;
+            if (window.CSS && CSS.escape) {
+              var local = url.pathname + url.search + url.hash;
+              var exact = 'a[href="' + CSS.escape(local) + '"], a[href="' + CSS.escape(url.href) + '"]';
+              link = Array.prototype.find.call(document.querySelectorAll(exact), fits);
+            }
+            if (!link) link = Array.prototype.find.call(document.querySelectorAll("a[href]"), fits);
             if (!link) return 0;
             var taken = false;
             var reached = false;

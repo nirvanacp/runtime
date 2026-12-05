@@ -92,8 +92,16 @@
     try {
       const url = new URL(target);
       if (url.origin !== location.origin) return 0;
-      const link = Array.prototype.find.call(document.querySelectorAll("a[href]"), a =>
-        a.href === url.href && (!a.target || a.target === "_self") && !a.hasAttribute("download"));
+      const fits = a => a.href === url.href && (!a.target || a.target === "_self") && !a.hasAttribute("download");
+      // The links written as the URL's path or the whole URL first, then every link: a site's
+      // own links usually take one of those forms, and the full scan costs a long page much more.
+      let link;
+      if (window.CSS && CSS.escape) {
+        const local = url.pathname + url.search + url.hash;
+        const exact = 'a[href="' + CSS.escape(local) + '"], a[href="' + CSS.escape(url.href) + '"]';
+        link = Array.prototype.find.call(document.querySelectorAll(exact), fits);
+      }
+      if (!link) link = Array.prototype.find.call(document.querySelectorAll("a[href]"), fits);
       if (!link) return 0;
       let taken = false;
       let reached = false;
