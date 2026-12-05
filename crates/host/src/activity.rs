@@ -2,7 +2,7 @@
 //! something needs its page: a load, a page call, a dialog, a grant, the user looking at it, or
 //! a hold the applet asked for. The shell applies the level; this module chooses it.
 use crate::{
-    contexts::{ContextView, EagerReason, EagerTurn, Session},
+    contexts::{ContextView, EagerReason, EagerTurn, Session, TurnValue},
     debug_log,
     host::Host,
 };
@@ -200,7 +200,7 @@ impl Host {
         // waits for its first use instead.
         let due = session.contexts.values().any(|c| c.due());
         let fallback = now + ready_ms;
-        let new_turn = |lead| EagerTurn { context: context_id.into(), lead, at_ms: fallback, reason: EagerReason::Fallback, committed_ms: None };
+        let new_turn = |lead| EagerTurn { context: context_id.into(), lead, at_ms: fallback, reason: EagerReason::Fallback, committed_ms: None, listed: false };
         match (due, session.eager.as_mut()) {
             (false, _) => session.eager = None,
             (true, None) => session.eager = Some(new_turn(turn.is_none())),
@@ -251,11 +251,24 @@ impl Host {
         }
     }
 
-    /// The context sent its first live value for an open watch (see `watch_emitted`): when it is
-    /// the first context, the next waiting context starts.
-    pub fn watch_live(&mut self, applet_id: &str, context_id: &str, now: u64) {
+    /// An open watch of the context sent a message (see `watch_emitted`): when it is the first
+    /// context, rows start the next waiting context, and so does a single value that is neither
+    /// null nor false while the page has sent no list. An empty list, a null or false value or a
+    /// patch without records leaves the turn to `EAGER_CAP_MS`: X's home page reads `false` and
+    /// empty lists seconds before its rows.
+    pub fn watch_turn(&mut self, applet_id: &str, context_id: &str, value: TurnValue, now: u64) {
         let Some(session) = self.session_mut(applet_id) else { return };
-        if let Some(turn) = session.eager.as_mut().filter(|t| t.lead && t.context == context_id && t.at_ms > now) {
+        let Some(turn) = session.eager.as_mut().filter(|t| t.lead && t.context == context_id && t.at_ms > now) else { return };
+        let ends = match value {
+            TurnValue::Rows => true,
+            TurnValue::NoRows => {
+                turn.listed = true;
+                false
+            }
+            TurnValue::Value => !turn.listed,
+            TurnValue::Nothing => false,
+        };
+        if ends {
             (turn.at_ms, turn.reason) = (now, EagerReason::Live);
         }
     }
@@ -510,23 +523,76 @@ pub(crate) mod tests {
         host
     }
 
-    #[test]
-    fn the_next_starts_after_the_first_page_s_first_live_value() {
+    /// Context `a` sends one message of its watch `home`, as the page agent does.
+    fn emit(host: &mut Host, kind: &str, data: serde_json::Value) {
+        let document_id = host.documents.current(&view("a")).expect("bound").id.clone();
+        let params = json!({ "stream": "home", "kind": kind, "seq": 1, "view": {}, "url": "https://example.com/a", "data": data });
+        let request = json!({ "type": "request", "documentId": document_id, "requestId": 1, "method": "page.emit", "params": params });
+        host.document_message(view("a"), &request.to_string(), crate::host::mono_ms());
+    }
+
+    /// A watched host whose first page committed now: its turn ends at the cap at the latest.
+    fn committed_host() -> (Host, u64) {
         let mut host = watched_host();
         let now = crate::host::mono_ms();
         host.context_committed(APPLET, "a", now);
+        (host, now)
+    }
+
+    #[test]
+    fn the_next_starts_after_the_first_page_s_first_live_value() {
+        let (mut host, now) = committed_host();
         host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
         assert!(created(&host.out).is_empty(), "a page with an open watch has no 12 s fallback");
-        let emit = |host: &mut Host, read_nothing| {
-            host.watch_emitted(APPLET, "a", "home", EmitKind::Snapshot, 1, &json!({}), "https://example.com/a", read_nothing, b"{}");
-        };
-        emit(&mut host, true);
+        emit(&mut host, "snapshot", json!({ "status": "ready", "order": [], "records": {} }));
         host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
         assert!(created(&host.out).is_empty(), "a snapshot that read nothing is not live");
         host.store_cached(APPLET, "a", "home", 1, "https://example.com/a", 0, json!({}));
         host.start_due_contexts(now + EAGER_AFTER_COMMIT_MS);
         assert!(created(&host.out).is_empty(), "nor is a cached value");
-        emit(&mut host, false);
+        emit(&mut host, "snapshot", json!({ "status": "ready", "order": ["1"], "records": { "1": { "text": "row" } } }));
+        host.start_due_contexts(crate::host::mono_ms());
+        assert_eq!(created(&host.out), ["b"]);
+    }
+
+    #[test]
+    fn a_false_value_or_an_empty_list_does_not_end_the_first_turn() {
+        let (mut host, now) = committed_host();
+        emit(&mut host, "snapshot", json!({ "status": "ready", "value": false }));
+        emit(&mut host, "snapshot", json!({ "status": "ready", "value": null }));
+        emit(&mut host, "snapshot", json!({ "status": "ready", "order": [], "records": {} }));
+        emit(&mut host, "patch", json!({ "upsert": {}, "remove": ["1"] }));
+        emit(&mut host, "status", json!({ "status": "loading" }));
+        host.start_due_contexts(now + EAGER_CAP_MS - 1);
+        assert!(created(&host.out).is_empty(), "X's home reads false and empty lists before its rows");
+        host.start_due_contexts(now + EAGER_CAP_MS);
+        assert_eq!(created(&host.out), ["b"], "the cap still starts it");
+    }
+
+    #[test]
+    fn rows_end_the_first_turn() {
+        let (mut host, _) = committed_host();
+        emit(&mut host, "snapshot", json!({ "status": "ready", "order": ["1"], "records": { "1": {} } }));
+        host.start_due_contexts(crate::host::mono_ms());
+        assert_eq!(created(&host.out), ["b"], "a list with one record");
+        let (mut host, _) = committed_host();
+        emit(&mut host, "patch", json!({ "upsert": { "1": {} } }));
+        host.start_due_contexts(crate::host::mono_ms());
+        assert_eq!(created(&host.out), ["b"], "a patch that upserts one record");
+    }
+
+    #[test]
+    fn a_single_value_ends_the_first_turn_only_while_no_list_came() {
+        let (mut host, _) = committed_host();
+        emit(&mut host, "snapshot", json!({ "status": "ready", "value": true }));
+        host.start_due_contexts(crate::host::mono_ms());
+        assert_eq!(created(&host.out), ["b"], "no list came");
+        let (mut host, now) = committed_host();
+        emit(&mut host, "snapshot", json!({ "status": "ready", "order": [], "records": {} }));
+        emit(&mut host, "snapshot", json!({ "status": "ready", "value": true }));
+        host.start_due_contexts(now + EAGER_CAP_MS - 1);
+        assert!(created(&host.out).is_empty(), "the page sent a list: only its rows end the turn");
+        emit(&mut host, "patch", json!({ "upsert": [{ "id": "1" }] }));
         host.start_due_contexts(crate::host::mono_ms());
         assert_eq!(created(&host.out), ["b"]);
     }

@@ -252,7 +252,8 @@ impl InputBudget {
 /// Why the next waiting context starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EagerReason {
-    /// The first context sent its first live value for an open watch.
+    /// The first context's open watch sent rows, or a single value while it sent no list
+    /// (`watch_turn`).
     Live,
     /// The first context's awake hold was released.
     Hold,
@@ -289,6 +290,22 @@ pub struct EagerTurn {
     pub reason: EagerReason,
     /// When the context's page first committed.
     pub committed_ms: Option<u64>,
+    /// The first context sent a snapshot with an `order` field: a single value no longer ends
+    /// the turn, only rows do (`watch_turn`).
+    pub listed: bool,
+}
+
+/// What one watch message of the first context says about its eager turn (`watch_turn`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnValue {
+    /// A patch that upserts a record, or a snapshot whose `order` lists one.
+    Rows,
+    /// A snapshot whose `order` is empty.
+    NoRows,
+    /// A snapshot of a single value that is neither null nor false.
+    Value,
+    /// Anything else: a null or false value, a patch without records, a status.
+    Nothing,
 }
 
 impl Session {
