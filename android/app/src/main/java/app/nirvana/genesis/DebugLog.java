@@ -120,6 +120,12 @@ final class DebugLog {
         } catch (JSONException ignored) { /* Unreachable for these values. */ }
     }
 
+    /** Records the event for the applet, or, with a null id, for every applet whose log is on. */
+    static void logTo(String appletId, String ev, Object... fields) {
+        if (appletId != null) { log(appletId, ev, fields); return; }
+        for (String applet : applets) log(applet, ev, fields);
+    }
+
     private static JSONObject switchEvent(String appletId, boolean on) {
         try { return Bridge.event("debugLog").put("appletId", appletId).put("on", on); }
         catch (JSONException error) { throw new IllegalStateException(error); }

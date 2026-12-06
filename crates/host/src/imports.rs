@@ -97,7 +97,7 @@ fn verify_files(envelope: &ImportEnvelope) -> Result<VerifiedFiles, String> {
 }
 
 /// The full schema 6 parse, and the manifest rules the host relies on.
-fn parse_bundle(envelope: &ImportEnvelope) -> Result<Bundle, ErrorBody> {
+pub(crate) fn parse_bundle(envelope: &ImportEnvelope) -> Result<Bundle, ErrorBody> {
     let invalid = |message: String| ErrorBody::new(ErrorCode::InvalidArgument, message);
     let value = serde_json::to_value(&envelope.bundle).map_err(|e| invalid(e.to_string()))?;
     let bundle: Bundle = serde_json::from_value(value).map_err(|e| invalid(format!("Invalid bundle: {e}")))?;
@@ -116,6 +116,9 @@ fn parse_bundle(envelope: &ImportEnvelope) -> Result<Bundle, ErrorBody> {
     // An origin reaches the WebView's origin rules, which reject anything but `scheme://host[:port]`.
     if let Some(origin) = bundle.manifest.origins.iter().find(|o| !is_https_origin(o)) {
         return Err(invalid(format!("manifest origin {origin} is not an exact https://host origin")));
+    }
+    if contexts[0].lazy() {
+        return Err(invalid(format!("manifest context {} is first, so it cannot start lazily", contexts[0].id)));
     }
     let declared = |url: &str| url::Url::parse(url).is_ok_and(|u| {
         u.scheme() == "https" && bundle.manifest.origins.contains(&u.origin().ascii_serialization())

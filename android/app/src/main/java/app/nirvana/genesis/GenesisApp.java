@@ -14,10 +14,9 @@ public final class GenesisApp extends Application {
         return app.runtime;
     }
 
-    /** The host retires background applets to their resume targets when Android asks for memory. */
+    /** The host frees memory in steps when Android asks for it; the shell's caches go with `trimCaches`. */
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= TRIM_MEMORY_BACKGROUND) AppletIcons.trimMemory();
         if (runtime != null) runtime.trimMemory(level);
     }
 }

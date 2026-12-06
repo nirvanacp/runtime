@@ -459,6 +459,15 @@ pub enum NavigateMode {
     Replace,
 }
 
+/// What the applet knows of the page's own link to a `context.navigate` URL. `absent` lets the
+/// shell's route skip the link step; `present`, or no hint, keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LinkHint {
+    Absent,
+    Present,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StatusKind {
@@ -502,8 +511,24 @@ pub enum ShellCommand {
     ShowApplet { applet_id: String, name: String, accent: Option<String>, icon: Option<String> },
     CreateView { view: ViewRef, url: String, origins: Vec<String>, start_script: Option<String> },
     DestroyView { view: ViewRef },
+    /// Destroys the context's engine view and keeps what `RestoreView` needs: its saved state when
+    /// the engine can save one, else nothing. The shell answers nothing.
+    DiscardView { view: ViewRef },
+    /// Creates the view again: from the saved state when there is one (history kept), else by
+    /// loading `url` (history starts over). Otherwise as `CreateView`.
+    RestoreView { view: ViewRef, url: String, origins: Vec<String>, start_script: Option<String> },
     /// `push` is `loadUrl`; `replace` is `location.replace(url)`, with `loadUrl` when the page cannot run script.
-    LoadUrl { view: ViewRef, url: String, mode: NavigateMode },
+    /// `same_document` asks the page to route to `url` itself; see `WebsitePage.route`.
+    LoadUrl {
+        view: ViewRef,
+        url: String,
+        mode: NavigateMode,
+        #[serde(default)]
+        same_document: bool,
+        /// The applet's hint for the link step of the page's route; absent when it gave none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link_hint: Option<LinkHint>,
+    },
     /// Hides the splash of `applet_id`'s window.
     RevealForeground { applet_id: Option<String> },
     /// Moves the context's WebView above the foreground and shows the website bar.
@@ -572,6 +597,8 @@ pub enum ShellCommand {
     CloseAppletWindow { applet_id: String },
     /// Brings the manager window (the Genesis list) forward.
     OpenManager,
+    /// The shell drops what it can rebuild: decoded applet icons, each engine's in-memory page caches.
+    TrimCaches,
     /// An HTTPS GET for the host. The shell follows redirects only to `hosts`, which must also be
     /// in its own `FETCH_HOSTS`. With `to_file`, the body is written to that path (through
     /// `<to_file>.part`) and refused beyond `max_bytes`.
@@ -901,6 +928,25 @@ pub enum ForegroundKind {
 pub struct Context {
     pub id: String,
     pub start_url: String,
+    /// `lazy`: the view is created the first time the applet uses the context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<ContextStart>,
+}
+
+/// When a context's view is created. The first context is never lazy.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ContextStart {
+    /// With the others, once the first context's page commits.
+    Eager,
+    /// The first time the applet uses the context: a page call, a navigation or `context.active`.
+    Lazy,
+}
+
+impl Context {
+    pub fn lazy(&self) -> bool {
+        self.start == Some(ContextStart::Lazy)
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -1153,6 +1199,13 @@ pub struct Limits {
     /// The user turned this applet's debug log on: documents send their events with `debug.log`.
     #[serde(default)]
     pub debug_log: bool,
+    /// The shell routes a `context.navigate` with `sameDocument` inside the page. Absent in an older Genesis.
+    #[serde(default)]
+    pub in_page_navigation: bool,
+    /// The host may discard idle covered context pages and takes `context.active`. It discards only
+    /// for a foreground whose hello declared `client.discard`. Absent in an older Genesis.
+    #[serde(default)]
+    pub discard: bool,
 }
 
 fn default_input_burst() -> u32 {
@@ -1188,6 +1241,8 @@ impl Default for Limits {
             input_burst: default_input_burst(),
             input_refill_ms: default_input_refill_ms(),
             debug_log: false,
+            in_page_navigation: true,
+            discard: true,
         }
     }
 }
@@ -1258,6 +1313,15 @@ impl ErrorBody {
 // ---------------------------------------------------------------------------------------------
 // Document protocol (`compat::PROTOCOL`)
 
+/// What a document's client understands, from its hello.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HelloClient {
+    /// It follows `context.discarded`, so the host may discard its idle contexts' pages.
+    #[serde(default)]
+    pub discard: bool,
+}
+
 /// Document to host.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -1267,6 +1331,9 @@ pub enum DocumentMessage {
         #[serde(default)]
         protocol: u32,
         url: String,
+        /// What the client understands; absent in an older SDK.
+        #[serde(default)]
+        client: HelloClient,
     },
     Request {
         #[serde(default)]
@@ -1336,6 +1403,12 @@ pub enum Call {
         url: String,
         #[serde(default)]
         mode: NavigateMode,
+        /// The applet asks the page to route inside its document. The shell falls back to a load.
+        #[serde(default)]
+        same_document: bool,
+        /// Whether the page shows its own link to `url`. Optional; an older Genesis ignores it.
+        #[serde(default)]
+        link_hint: Option<LinkHint>,
     },
     /// Goes back `steps` entries (1 when absent).
     #[serde(rename = "context.back")]
@@ -1472,6 +1545,10 @@ pub enum Call {
     /// while (`awake`); `null` lets it rest again. A hold is advice: calls wake the page themselves.
     #[serde(rename = "context.hold")]
     ContextHold { id: String, level: Option<ActivityLevel> },
+    /// The context the applet shows now, or None. The host never discards it, and restores it when
+    /// it was discarded.
+    #[serde(rename = "context.active")]
+    ContextActive { id: Option<String> },
     /// Has the shell post picked files to the asking context document, for an open call. Answers
     /// `{count}` once the bytes were posted.
     #[serde(rename = "page.files")]

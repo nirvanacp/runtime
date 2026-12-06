@@ -33,20 +33,76 @@
         for (const listener of [...listeners]) listener({ data: message.data });
         return;
       case "followLink":
-        port.postMessage({ type: "followed", id: message.id, taken: followLink(message.url) });
+        {
+          const link = followLink(message.url);
+          port.postMessage({ type: "followed", id: message.id, found: link > 0, taken: link === 2 });
+        }
+        return;
+      case "route":
+        route(message.url, message.replace, message.waitMs).then(result =>
+          port.postMessage({ type: "routed", id: message.id, pushed: result.pushed, answered: result.answered }));
         return;
     }
   });
 
+  // The history step of the shell's route ladder: pushes (or replaces) the entry, tells the site with
+  // a popstate event, and answers whether the site changed the page: a node added or removed under
+  // <html> within waitMs, with the document still on the target's origin. This world's history
+  // reaches the session's, and the event crosses to the page's listeners; its state is null, so
+  // nothing is cloned across worlds. `pushed` says the entry changed, so a fallback load replaces it.
+  function route(target, replace, waitMs) {
+    let url;
+    try { url = new URL(target); } catch (error) { return Promise.resolve({ pushed: false, answered: false }); }
+    if (url.origin !== location.origin) return Promise.resolve({ pushed: false, answered: false });
+    if (url.href === location.href) return Promise.resolve({ pushed: false, answered: true });
+    return new Promise(resolve => {
+      let changed = false;
+      let pushed = false;
+      let done = false;
+      let timer = 0;
+      const observer = new MutationObserver(records => {
+        if (changed || !records.some(r => r.addedNodes.length || r.removedNodes.length)) return;
+        changed = true;
+        requestAnimationFrame(finish);
+      });
+      function finish() {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        observer.disconnect();
+        resolve({ pushed, answered: changed && location.origin === url.origin });
+      }
+      try {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        history[replace ? "replaceState" : "pushState"](null, "", url.href);
+        pushed = true;
+        window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+      } catch (error) {
+        finish();
+        return;
+      }
+      timer = setTimeout(finish, waitMs);
+    });
+  }
+
   // The same step as the shell's FOLLOW_LINK script for WebView: offers a navigation to the page as
-  // a click on its own link to the URL. True when the page's script took the click.
+  // a click on its own link to the URL. 2 when the page's script took the click, 1 when the page
+  // has the link but did not take it, 0 when it has no such link.
   function followLink(target) {
     try {
       const url = new URL(target);
-      if (url.origin !== location.origin) return false;
-      const link = Array.prototype.find.call(document.querySelectorAll("a[href]"), a =>
-        a.href === url.href && (!a.target || a.target === "_self") && !a.hasAttribute("download"));
-      if (!link) return false;
+      if (url.origin !== location.origin) return 0;
+      const fits = a => a.href === url.href && (!a.target || a.target === "_self") && !a.hasAttribute("download");
+      // The links written as the URL's path or the whole URL first, then every link: a site's
+      // own links usually take one of those forms, and the full scan costs a long page much more.
+      let link;
+      if (window.CSS && CSS.escape) {
+        const local = url.pathname + url.search + url.hash;
+        const exact = 'a[href="' + CSS.escape(local) + '"], a[href="' + CSS.escape(url.href) + '"]';
+        link = Array.prototype.find.call(document.querySelectorAll(exact), fits);
+      }
+      if (!link) link = Array.prototype.find.call(document.querySelectorAll("a[href]"), fits);
+      if (!link) return 0;
       let taken = false;
       let reached = false;
       const last = event => {
@@ -60,9 +116,9 @@
       } finally {
         window.removeEventListener("click", last);
       }
-      return !reached || taken;
+      return !reached || taken ? 2 : 1;
     } catch (error) {
-      return false;
+      return 0;
     }
   }
 

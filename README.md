@@ -126,8 +126,8 @@ Genesis needs Android 8.0 (API 26) or later. Pick the APK from the [Genesis rele
 
 | You want to | Install | Package |
 | --- | --- | --- |
-| Use applets, or test released applets as users get them | `genesis-0.3.0.apk` | `app.nirvana.genesis` |
-| Build applets and install your own builds over `adb` | `genesis-0.3.0-developer.apk` (Genesis Dev) | `app.nirvana.genesis.dev` |
+| Use applets, or test released applets as users get them | `genesis-0.3.1.apk` | `app.nirvana.genesis` |
+| Build applets and install your own builds over `adb` | `genesis-0.3.1-developer.apk` (Genesis Dev) | `app.nirvana.genesis.dev` |
 
 The two install side by side, each with its own applets and data. Install with `adb -s <serial> install <file>`, or open the APK on the phone and allow installs from that source.
 
@@ -200,7 +200,7 @@ A servelet whose `servelet.json` is not valid, whose interface version differs, 
 Applets are built with [Let](https://github.com/nirvanacp/let), in any directory; its [quick start](https://github.com/nirvanacp/let#quick-start) takes you from nothing to an applet on a device. You need Node 24.15.0 or later, a device or emulator with the Genesis developer build ([download](#download)) reachable over `adb`, and Go 1.24 or later if your app needs a servelet. You don't need this repository.
 
 ```sh
-npx @nirvanacp/applet-tools@0.3.0 create my-applet --origin https://example.com --name "Example"
+npx @nirvanacp/applet-tools@0.3.1 create my-applet --origin https://example.com --name "Example"
 cd my-applet
 npm install
 npm run check                              # manifest, compatibility, TypeScript and page module
@@ -328,7 +328,7 @@ Other device runtimes are meant to sit beside `android/`, sharing `crates/`.
 
 What works today, on Android emulators and a physical Samsung phone:
 
-- the runtime: manifest schema 6, bundle format 3, document protocol 2, page control API 1, with `@nirvanacp/sdk` and the tools at `0.3.0`;
+- the runtime: manifest schema 6, bundle format 3, document protocol 2, page control API 1, with `@nirvanacp/sdk` and the tools at `0.3.1`;
 - up to three website contexts per applet, on WebView or GeckoView;
 - applet storage, HTTPS services with pinned certificates, and servelets on the phone;
 - installing applets from GitHub releases or bundle files, with review and updates;

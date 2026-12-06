@@ -16,6 +16,7 @@ use genesis_contracts::{DeviceInfo, LogEntry, ShellEvent, compat};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
+    hash::{BuildHasher, RandomState},
     fs::{self, File, OpenOptions},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
@@ -54,6 +55,8 @@ static QUEUED: AtomicUsize = AtomicUsize::new(0);
 static DIRECTORIES: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
 /// The app, WebView and phone, as each new file's first line names them.
 static DEVICE: Mutex<Value> = Mutex::new(Value::Null);
+/// Each applet log's salt for path hashes (`origin_and_path`), never written.
+static SALTS: LazyLock<Mutex<HashMap<String, RandomState>>> = LazyLock::new(Mutex::default);
 /// How the log thread reaches the UI thread with its answers.
 static DELIVERY: OnceLock<Arc<dyn EventSink>> = OnceLock::new();
 
@@ -181,6 +184,7 @@ pub fn export(applet_id: &str) -> bool {
 /// Asks the log thread to delete the applet's log files, after the lines already queued. The
 /// thread answers `LogDeleted`. False when no thread runs, so no answer will come.
 pub fn delete(applet_id: &str) -> bool {
+    SALTS.lock().unwrap_or_else(|e| e.into_inner()).remove(applet_id);
     queue().is_some_and(|queue| queue.send(Message::Delete { applet_id: applet_id.into() }).is_ok())
 }
 
@@ -354,12 +358,15 @@ fn cut(text: &str, max_chars: usize) -> String {
     }
 }
 
-/// A URL as its origin and path, without query or fragment, for log lines.
-pub fn origin_path(url: &str) -> String {
-    match url::Url::parse(url) {
-        Ok(parsed) => format!("{}{}", parsed.origin().ascii_serialization(), parsed.path()),
-        Err(_) => String::new(),
-    }
+/// A URL for `applet_id`'s log lines: its origin, and its path as 8 hex digits of a hash salted
+/// per log. A path can hold a website's route parameters, such as a user name or a post id, so
+/// it is never written; equal paths still compare equal inside one log. The salt is random, made
+/// when the log first needs it, kept in memory only and new after a delete or a restart.
+pub fn origin_and_path(applet_id: &str, url: &str) -> (String, String) {
+    let Ok(parsed) = url::Url::parse(url) else { return (String::new(), String::new()) };
+    let mut salts = SALTS.lock().unwrap_or_else(|e| e.into_inner());
+    let salt = salts.entry(applet_id.into()).or_default();
+    (parsed.origin().ascii_serialization(), format!("{:08x}", salt.hash_one(parsed.path()) as u32))
 }
 
 /// `yyyyMMdd-HHmmss` in UTC for epoch seconds `secs`.
@@ -376,4 +383,20 @@ fn stamp(secs: u64) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin_and_path;
+
+    #[test]
+    fn a_logged_url_keeps_its_origin_and_hides_its_path() {
+        let (origin, path) = origin_and_path("salted", "https://x.com/someone/status/123?s=1#top");
+        assert_eq!(origin, "https://x.com");
+        assert_eq!(path.len(), 8);
+        assert!(path.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(origin_and_path("salted", "https://x.com/someone/status/123").1, path, "equal paths compare equal");
+        assert_ne!(origin_and_path("salted", "https://x.com/other/status/456").1, path);
+        assert_eq!(origin_and_path("salted", "not a url"), (String::new(), String::new()));
+    }
 }

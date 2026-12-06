@@ -20,6 +20,23 @@ interface WebsitePage {
 
     void load(String url);
 
+    /** The page's history in a form `restore` takes, kept when the page is discarded; null when there is none. */
+    Object saveState();
+
+    /** Opens a new page at `state` from `saveState`, keeping its history, or loads `url` when the state does not apply. */
+    void restore(Object state, String url);
+
+    /** How long a load or history move waits at most for a page `restore` opened from saved state. */
+    long RESTORE_WAIT_MS = 5000;
+
+    /**
+     * Runs `action` once the page `restore` opened from saved state has committed, so a load or
+     * history move sent right after the restore does not run in the empty first document or
+     * against a history not known yet. Runs at once when no restore waits, after RESTORE_WAIT_MS
+     * at most, and never once the page is destroyed.
+     */
+    void afterRestore(Runnable action);
+
     /** Swaps the current history entry for `url`, falling back to a load when the page can't. */
     void replace(String url);
 
@@ -29,6 +46,46 @@ interface WebsitePage {
      * or takes it and starts no navigation within a second.
      */
     void followLink(String url);
+
+    /** How long the page has to answer a step of `route`, from the callback of the script that started it. */
+    long ROUTE_ANSWER_MS = 400;
+
+    /**
+     * Asks the page to show `url` without a new document. `replace` swaps the current entry.
+     * Falls back to a load that replaces the entry it made, so history has one entry either way.
+     *
+     * The steps: the page's own link to the URL (push only, and skipped when `linkHint` is
+     * `absent`: the applet knows the page shows no such link), which answers when it moves within
+     * ROUTE_ANSWER_MS; then `history.pushState` (or `replaceState`) and a `popstate` event, which
+     * answers when a node is added or removed under `<html>` within ROUTE_ANSWER_MS; then the load.
+     * A later `route`, `load`, `replace`, `followLink`, `go`, `goBack` or `reload` cancels the steps
+     * still waiting, so Back or Reload during the steps is never undone by their fallback load. A
+     * document the site starts on its own during the steps counts as its answer.
+     */
+    void route(String url, boolean replace, String linkHint);
+
+    /** Whether `route` starts with the link step: a push the applet did not mark `absent`. */
+    static boolean tryLink(boolean replace, String linkHint) {
+        return !replace && !"absent".equals(linkHint);
+    }
+
+    /**
+     * Writes one step of `route` to the applet's debug log: `link`, `history` or `load`, with the
+     * applet's link hint (null without one). No URL.
+     */
+    static void logRoute(Views.Page page, String step, String hint, boolean answered, long startedMs) {
+        if (!DebugLog.any || !page.isContext()) return;
+        DebugLog.log(page.ref.optString("appletId"), "context.route", "id", page.role.substring("context:".length()),
+            "step", step, "hint", hint, "answered", answered, "ms", android.os.SystemClock.uptimeMillis() - startedMs);
+    }
+
+    /** Writes the link step of `route`: whether the page has the link and whether its script took the click. */
+    static void logLink(Views.Page page, String hint, boolean found, boolean taken, boolean answered, long startedMs) {
+        if (!DebugLog.any || !page.isContext()) return;
+        DebugLog.log(page.ref.optString("appletId"), "context.route", "id", page.role.substring("context:".length()),
+            "step", "link", "hint", hint, "found", found, "taken", taken, "answered", answered,
+            "ms", android.os.SystemClock.uptimeMillis() - startedMs);
+    }
 
     /**
      * Moves `delta` entries through the page's history. `unmoved` runs when nothing moved within

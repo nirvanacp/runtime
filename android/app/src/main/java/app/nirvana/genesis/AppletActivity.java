@@ -22,6 +22,11 @@ public final class AppletActivity extends WindowActivity {
         appletId = Router.appletId(getIntent());
         if (appletId == null) { finishAndRemoveTask(); return; }
         Shell.applyPrivacy(this, appletId);
+        // GeckoView starts while the host prepares the applet, not when its first page needs it.
+        String warming = appletId;
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            if (!isDestroyed()) Shell.warmEngine(this, warming, "window");
+        });
         if (!createWindow()) return;
         try {
             send(Bridge.event("appletWindowCreated").put("appletId", appletId).put("restored", savedInstanceState != null));

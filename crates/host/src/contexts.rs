@@ -31,14 +31,37 @@ pub struct ContextView {
     pub busy_tail_ms: u64,
     /// The foreground's hold, and when an awake hold drops to running.
     pub hold: Option<(ActivityLevel, u64)>,
+    /// When the current awake hold was first taken (`mono_ms`); a renewal keeps it.
+    pub awake_held_since_ms: u64,
+    /// A page a hold alone woke from rest reads its open watches again at this time (`mono_ms`),
+    /// unless a load or a navigation starts first; 0 when none is due.
+    pub resync_at_ms: u64,
     /// The `view` of the page's last watch message, for the messages the host sends in its name.
     pub last_view: Option<Value>,
+    /// The host discarded the view to free memory; `level` is None. Cleared by `start_context`,
+    /// which restores the view.
+    pub discarded: bool,
+    /// The manifest starts the context lazily: only a use of it starts it, never its turn.
+    pub lazy: bool,
+    /// When the user last saw the page (`mono_ms`): when the foreground last named it the page it
+    /// shows, or stopped doing so, or the page was last revealed or covered. None while never shown.
+    pub shown_ms: Option<u64>,
 }
 
 impl ContextView {
-    /// Whether the shell has this context's view. Contexts start one after another.
+    /// Whether the shell has this context's view. The others start once the first one's page commits.
     pub fn started(&self) -> bool {
         self.level.is_some()
+    }
+
+    /// The context waits for its turn to start: it has no view, and was not discarded.
+    pub fn waiting(&self) -> bool {
+        !self.started() && !self.discarded
+    }
+
+    /// The context starts when its turn comes: it waits and is not lazy.
+    pub fn due(&self) -> bool {
+        self.waiting() && !self.lazy
     }
 }
 
@@ -57,7 +80,12 @@ impl ContextView {
             loading_until_ms: 0,
             busy_tail_ms: 0,
             hold: None,
+            awake_held_since_ms: 0,
+            resync_at_ms: 0,
             last_view: None,
+            discarded: false,
+            lazy: false,
+            shown_ms: None,
         }
     }
 }
@@ -150,10 +178,13 @@ pub struct Session {
     pub suspended_at_ms: Option<u64>,
     /// Whether this suspension's `applet.kept` debug log line is written.
     pub kept_logged: bool,
+    /// `TRIM_MEMORY_COMPLETE` arrived during this suspension while the applet was the last used:
+    /// it retires once suspended for `TRIM_COMPLETE_RETIRE_MS`, hold or not.
+    pub trim_retire: bool,
     /// Each context's input budget, by context id, created on its first input call.
     pub input_budgets: HashMap<String, InputBudget>,
-    /// When the next context that has no view yet starts (`mono_ms`); None once all have.
-    pub start_next_at_ms: Option<u64>,
+    /// The turn of the contexts that wait to start, one at a time; None once none waits.
+    pub eager: Option<EagerTurn>,
     /// The revision's page script, read once when the applet starts; every context view gets it.
     /// An install retires the session, so it never outlives its revision.
     pub page_script: String,
@@ -163,6 +194,13 @@ pub struct Session {
     /// Watch messages held for the foreground while the applet is suspended, by context id and
     /// watch id; delivered before anything else reaches it.
     pub held: BTreeMap<(String, String), HeldEmits>,
+    /// The context the foreground shows now (`context.active`); it is never discarded.
+    pub active: Option<String>,
+    /// The context the foreground showed before `active`: the tab the user left last. It is not
+    /// discarded while the applet is in front.
+    pub left: Option<String>,
+    /// The current foreground's hello declared `client.discard`: it follows `context.discarded`.
+    pub discard: bool,
 }
 
 /// One watch's messages held for a suspended applet's foreground. A snapshot replaces what came
@@ -211,6 +249,65 @@ impl InputBudget {
     }
 }
 
+/// Why the next waiting context starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EagerReason {
+    /// The first context's open watch sent rows, or a single value while it sent no list
+    /// (`watch_turn`).
+    Live,
+    /// The first context's awake hold was released.
+    Hold,
+    /// The first context has no open watch and committed `EAGER_AFTER_COMMIT_MS` ago, or the
+    /// context with the turn never committed within `documentReadyMs`.
+    Fallback,
+    /// `EAGER_CAP_MS` passed since the first context committed.
+    Cap,
+    /// The context started before it committed.
+    Commit,
+}
+
+impl EagerReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::Hold => "hold",
+            Self::Fallback => "fallback",
+            Self::Cap => "cap",
+            Self::Commit => "commit",
+        }
+    }
+}
+
+/// The context whose page has its turn before the next waiting context starts, and when that
+/// one starts at the latest.
+pub struct EagerTurn {
+    pub context: String,
+    /// The first context the applet started: its first live value or the release of its awake
+    /// hold ends the turn. A context started in its turn ends it when it commits.
+    pub lead: bool,
+    /// When the next one starts at the latest (`mono_ms`), and why.
+    pub at_ms: u64,
+    pub reason: EagerReason,
+    /// When the context's page first committed.
+    pub committed_ms: Option<u64>,
+    /// The first context sent a snapshot with an `order` field: a single value no longer ends
+    /// the turn, only rows do (`watch_turn`).
+    pub listed: bool,
+}
+
+/// What one watch message of the first context says about its eager turn (`watch_turn`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnValue {
+    /// A patch that upserts a record, or a snapshot whose `order` lists one.
+    Rows,
+    /// A snapshot whose `order` is empty.
+    NoRows,
+    /// A snapshot of a single value that is neither null nor false.
+    Value,
+    /// Anything else: a null or false value, a patch without records, a status.
+    Nothing,
+}
+
 impl Session {
     pub fn new(applet_id: String, revision: u64, restored: bool) -> Self {
         Self {
@@ -230,12 +327,35 @@ impl Session {
             open_context: None,
             suspended_at_ms: None,
             kept_logged: false,
+            trim_retire: false,
             input_budgets: HashMap::new(),
-            start_next_at_ms: None,
+            eager: None,
             page_script: String::new(),
             subscriptions: BTreeMap::new(),
             next_subscription: 0,
             held: BTreeMap::new(),
+            active: None,
+            left: None,
+            discard: false,
+        }
+    }
+
+    /// The foreground shows `id` now (`context.active`). The page it showed before becomes the
+    /// one the user left last; both count as shown now.
+    pub fn set_active(&mut self, id: Option<String>, now: u64) {
+        let previous = std::mem::replace(&mut self.active, id);
+        if previous.is_some() && previous != self.active {
+            self.left = previous.clone();
+        }
+        for shown in [previous, self.active.clone()].into_iter().flatten() {
+            self.mark_shown(&shown, now);
+        }
+    }
+
+    /// The user saw the context's page at `now`.
+    pub fn mark_shown(&mut self, id: &str, now: u64) {
+        if let Some(context) = self.contexts.get_mut(id) {
+            context.shown_ms = Some(now);
         }
     }
 
