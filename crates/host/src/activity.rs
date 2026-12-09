@@ -117,12 +117,15 @@ impl Host {
             let ids: Vec<String> = session.contexts.keys().cloned().collect();
             for id in ids {
                 let busy = session.contexts.get(&id).and_then(|c| busy_tail(session, &id, c, now));
+                // A watch call keeps a page with data from being released, though not busy: it counts
+                // as use, so a lazy context is released `LAZY_RELEASE_MS` after its last call ended.
+                let in_call = session.calls.values().any(|call| call.context_id == id);
                 let watched = session.subscriptions.keys().any(|(c, _)| *c == id);
                 let shown = session.active.as_deref() == Some(id.as_str());
                 let releasable = release && session.discard;
                 let Some(context) = session.contexts.get_mut(&id) else { continue };
                 let Some(current) = context.level else { continue };
-                if busy.is_some() || shown || context.hold.is_some() || now < context.awake_until_ms {
+                if busy.is_some() || in_call || shown || context.hold.is_some() || now < context.awake_until_ms {
                     context.used_ms = now;
                 }
                 if releasable && context.lazy {

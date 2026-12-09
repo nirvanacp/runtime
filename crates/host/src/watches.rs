@@ -126,7 +126,8 @@ impl Host {
     /// foreground, which holds it as it holds a kept value that came first. One the store's queue
     /// cannot take drops the stream's value there and asks the page for a fresh snapshot. What
     /// the message holds (`turn`) may end the turn of the context before the next waiting one
-    /// (`watch_turn`), and the document's first data ends the awake time of its load (`first_data`).
+    /// (`watch_turn`), and the document's first data, a patch or rows or a value, ends the awake time
+    /// of its load (`first_data`).
     #[allow(clippy::too_many_arguments)]
     pub fn watch_emitted(&mut self, applet_id: &str, context: &str, stream: &str, kind: EmitKind, seq: u64, view: &Value, url: &str, read_nothing: bool, turn: TurnValue, data: &[u8]) {
         let Some(session) = self.contexts.sessions.get_mut(applet_id) else { return };
@@ -137,7 +138,8 @@ impl Host {
         let key = store::Key::new(applet_id, context, stream, url, &subscription.spec);
         let now = crate::host::mono_ms();
         self.watch_turn(applet_id, context, turn, now);
-        if live {
+        // Only data ends the load: not an error, a snapshot not ready yet, or a null or false value.
+        if live && (kind == EmitKind::Patch || matches!(turn, TurnValue::Rows | TurnValue::Value)) {
             self.first_data(applet_id, context, now);
         }
         if self.store_off {

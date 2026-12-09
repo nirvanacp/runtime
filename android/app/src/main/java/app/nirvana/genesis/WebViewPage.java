@@ -215,9 +215,10 @@ final class WebViewPage implements WebsitePage {
         });
         if (startScript != null) {
             // A context's agent gets the network tap first, in the same script, so the tap's object is
-            // there when the agent starts and gone before any website script runs.
+            // there when the agent starts and gone before any website script runs. The closing read
+            // removes it, and ends the early window, when the agent was built without the tap.
             boolean tap = page.isContext() && EngineFeatures.netTap(WebViewSites.ENGINE);
-            String script = tap ? netScript(activity) + "\n;\n" + startScript : startScript;
+            String script = tap ? netScript(activity) + "\n;\n" + startScript + "\n;void window.__genesisNet;" : startScript;
             tab.script = WebViewCompat.addDocumentStartJavaScript(tab.web, script, page.origins);
         }
         tab.attach();

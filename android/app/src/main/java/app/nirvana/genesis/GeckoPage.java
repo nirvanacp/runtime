@@ -67,6 +67,8 @@ final class GeckoPage implements WebsitePage {
     private WebExtension.Port port;
     /** Whether `port`'s document is on a declared origin, so the agent runs there and may message. */
     private boolean bound;
+    /** Whether the shell shows this page, as `setRevealed` last said; the bridge lifts its block while it is. */
+    private boolean revealed;
     private String url;
     private History history = new History(-1, 0, List.of());
     /** A document started loading since the last commit, so the next commit is a new document. */
@@ -369,11 +371,16 @@ final class GeckoPage implements WebsitePage {
 
     @Override public void input(JSONArray events) throws Input.Refused { Input.dispatch(view, events); }
 
-    /** A hidden page loses focus, its page tree for accessibility services and its open dialog. */
+    /** A hidden page loses focus, its page tree for accessibility services and its open dialog; the bridge hears the new state. */
     @Override public void setRevealed(boolean revealed) {
+        this.revealed = revealed;
         if (revealed) revive();
         if (!revealed) view.clearFocus();
         session.setFocused(revealed);
+        if (port != null) {
+            try { port.postMessage(new JSONObject().put("type", "revealed").put("revealed", revealed)); }
+            catch (JSONException ignored) { /* Unreachable for a boolean value. */ }
+        }
         session.getAccessibility().setView(revealed ? view : null);
         if (!revealed) closeDialog();
     }
@@ -521,7 +528,7 @@ final class GeckoPage implements WebsitePage {
         switch (message.optString("type")) {
             case "hello" -> {
                 if (!bound) return;
-                try { port.postMessage(new JSONObject().put("type", "start").put("code", startScript)); }
+                try { port.postMessage(new JSONObject().put("type", "start").put("revealed", revealed).put("code", startScript)); }
                 catch (JSONException ignored) { /* Unreachable for string values. */ }
             }
             case "message" -> {

@@ -11,13 +11,20 @@
 //   }
 //
 // - `tap`: `handler` gets a copy of each response of this document's own `fetch` and
-//   `XMLHttpRequest` whose final URL contains one of `patterns`. Nothing is issued, replayed or
-//   changed: each wrapper calls the page's original unchanged and copies the response the page got
-//   (a clone of a fetch response, read off the page's path). The returned function ends the tap.
-//   Bodies over 4 MiB, unreadable (opaque) responses, failed and aborted requests are not delivered.
-//   A handler's error, thrown or rejected, is logged here and never reaches the website.
-// - Early responses: until the first `tap`, until the agent has run its start without tapping,
-//   or for 10 s, responses are kept (up to 8 MiB) and the first `tap` replays its matches in order.
+//   `XMLHttpRequest` whose final URL contains one of `patterns` (plain substrings; empty ones are
+//   dropped). `body` is the response text (an XHR with responseType "json" is serialised again; one
+//   with "arraybuffer" or "blob" is decoded as UTF-8 when its content type is text, JSON,
+//   JavaScript, XML or a form). A response without a body, such as a 204, comes with `body: ""`.
+//   Each handler gets its own copy of the object. Nothing is issued, replayed or changed: each
+//   wrapper calls the page's original unchanged and copies the response the page got (a clone of a
+//   fetch response, read off the page's path). The returned function ends the tap; a `handler` that
+//   is not a function, or no non-empty pattern, makes no tap and returns a function that does
+//   nothing. Bodies over 4 MiB, unreadable (opaque) responses, event streams, media and binary
+//   content types, failed and aborted requests are not delivered. A handler's error, thrown or
+//   rejected, is logged here and never reaches the website.
+// - Early responses: from document start responses are kept, up to 8 MiB. The early window ends
+//   when the agent script has run, or after 10 s; then each tap made by that time gets its
+//   matches, in arrival order.
 // - `block`: sends the rule to the shell, which answers matching requests of this hidden page with
 //   an empty response (`types` image through WebView's image switch, media and font by request;
 //   `urls` as `*` globs on the whole URL). The rule replaces the last one, holds for this document,
@@ -47,6 +54,7 @@
   const stringify = JSON.stringify;
   const now = Date.now;
   const later = window.setTimeout;
+  const cancelLater = window.clearTimeout;
   const microtask = window.queueMicrotask;
   const logError = console.error;
   const then = Promise.prototype.then;
@@ -110,6 +118,7 @@
   // Taps and the early window.
   const taps = [];
   let early = { until: now() + EARLY_MS, entries: [], bytes: 0 };
+  const earlyTimer = later(() => endEarly(), EARLY_MS);
   const matches = (url, patterns) => {
     for (let i = 0; i < patterns.length; i++) if (has(url, patterns[i])) return true;
     return false;
@@ -127,7 +136,7 @@
     for (const tap of taps.slice()) {
       if (!matches(response.url, tap.patterns)) continue;
       try {
-        const result = tap.handler(response);
+        const result = tap.handler({ ...response });
         if (result && typeof result.then === "function") call(then, result, undefined, error => fail("a tap handler failed", error));
       } catch (error) { fail("a tap handler failed", error); }
     }
@@ -136,6 +145,7 @@
     const kept = early;
     if (!kept) return;
     early = null;
+    cancelLater(earlyTimer);
     for (const response of kept.entries) if (tapped(response.url)) dispatch(response);
   }
   const deliver = (url, method, status, body) => {
@@ -231,12 +241,14 @@
 
   function copyFetch(response, url, method) {
     try {
-      if (call(responseType, response) === "opaque" || call(responseBody, response) === null) return;
+      const type = call(responseType, response);
+      if (type === "opaque" || type === "opaqueredirect") return;
       const finalUrl = call(responseUrl, response) || url;
       if (!wanted(finalUrl)) return;
       const headers = call(responseHeaders, response);
       if (!copyable(call(headersGet, headers, "content-type"), call(headersGet, headers, "content-length"))) return;
       const status = call(responseStatus, response);
+      if (call(responseBody, response) === null) { deliver(finalUrl, method, status, ""); return; }
       const copy = call(responseClone, response);
       readCapped(call(responseBody, copy), text => deliver(finalUrl, method, status, text));
     } catch (error) { fail("a fetch copy failed", error); }
@@ -263,9 +275,11 @@
 
   const api = {
     tap(patterns, handler) {
-      const tap = { patterns: Array.from(patterns || [], String).filter(Boolean), handler };
+      if (typeof handler !== "function" || !Array.isArray(patterns)) return () => {};
+      const list = patterns.filter(pattern => typeof pattern === "string" && pattern !== "");
+      if (list.length === 0) return () => {};
+      const tap = { patterns: list, handler };
       taps.push(tap);
-      endEarly();
       return () => {
         const at = taps.indexOf(tap);
         if (at >= 0) taps.splice(at, 1);
@@ -279,8 +293,8 @@
     },
   };
 
-  // Read once by the page agent, which runs right after this script. Its start taps at once; if it
-  // does not, the responses kept for it are let go once it has run.
+  // Read once by the page agent, which runs right after this script and calls its start at once.
+  // The early window ends once that script has run: the taps made by then get the kept responses.
   Object.defineProperty(window, "__genesisNet", {
     configurable: true,
     enumerable: false,

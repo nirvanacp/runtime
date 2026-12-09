@@ -15,21 +15,25 @@
 // - `tap`: `handler` gets a copy of each response of this document's own `fetch` and
 //   `XMLHttpRequest` whose final URL contains one of `patterns` (plain substrings; empty ones are
 //   dropped). `url` is the absolute final URL, `method` upper case, `body` the response text (an
-//   XHR with responseType "json" is serialised again). Each handler gets its own object. Nothing
-//   is issued, replayed or changed: the wrappers call the page's originals unchanged and copy what
-//   the page got, a fetch response from a clone read off the page's path. The returned function
-//   ends the tap. Not delivered: bodies over 4 MiB, opaque responses, event streams, image, video,
-//   audio, font and octet-stream content types, failed and aborted requests, and XHR
-//   responseTypes other than "", "text" and "json". A handler's error, thrown or rejected, is
+//   XHR with responseType "json" is serialised again; one with "arraybuffer" or "blob" is decoded
+//   as UTF-8 when its content type is text, JSON, JavaScript, XML or a form). A response without a
+//   body, such as a 204, comes with `body: ""`. Each handler gets its own copy of the object.
+//   Nothing is issued, replayed or changed: the wrappers call the page's originals unchanged and
+//   copy what the page got, a fetch response from a clone read off the page's path. The returned
+//   function ends the tap; a `handler` that is not a function, or no non-empty pattern, makes no
+//   tap and returns a function that does nothing. Not delivered: bodies over 4 MiB, opaque
+//   responses, event streams, image, video, audio, font and octet-stream content types, failed
+//   and aborted requests, and other XHR responseTypes. A handler's error, thrown or rejected, is
 //   logged here and never reaches the website.
 // - Early responses: from document start until the agent's start has run (or 10 s), responses
 //   are kept, up to 8 MiB; then each tap made by that time gets its matches, in arrival order.
 // - `block`: the rule for this document; each call replaces the last. `types` cancel the page's
 //   images, media or fonts; `urls` cancel any request whose whole URL matches a `*` glob (`*`
 //   stands for any run of characters). The document's own load is never cancelled. The rule holds
-//   only while the website is hidden: it is lifted while the page has focus (the shell focuses the
-//   context it shows), and images it broke load again then. An array is taken as `{ types }`;
-//   unknown types and empty patterns are ignored.
+//   only while the website is hidden: it is lifted while the shell shows the website (the shell
+//   says so with `start` and with a `revealed` message whenever it changes), and images it broke
+//   load again then. An array is taken as `{ types }`; unknown types and empty patterns are
+//   ignored.
 (() => {
   if (window.top !== window) return;
   const port = browser.runtime.connectNative("genesis");
@@ -55,6 +59,7 @@
           addEventListener(type, listener) { if (type === "message") listeners.push(listener); },
         };
         window.__genesisNet = net.api;
+        net.setShown(message.revealed === true);
         // page.js is the applet's built agent; the shell sends it only for the declared origins.
         try {
           (0, eval)(message.code);
@@ -62,6 +67,9 @@
           // The taps the agent made while it started get the responses kept for them; the rest go.
           net.settle();
         }
+        return;
+      case "revealed":
+        net.setShown(message.revealed === true);
         return;
       case "message":
         for (const listener of [...listeners]) listener({ data: message.data });
@@ -173,7 +181,6 @@
     const earlyTimer = setTimeout(() => endEarly("timeout"), EARLY_MS);
     let rule = { types: [], urls: [] };
     let shown = false;
-    try { shown = document.hasFocus(); } catch (error) { /* Taken as hidden. */ }
     let posted = NO_RULE;
     let broke = false;
 
@@ -267,12 +274,11 @@
       if (text !== NO_RULE) broke = true;
       post({ type: "block", types: effective.types, urls: effective.urls });
     }
-    // The shell focuses the context it shows and takes the focus away when it hides it.
-    function refreshShown() {
-      let now;
-      try { now = document.hasFocus(); } catch (error) { return; }
-      if (now === shown) return;
-      shown = now;
+    // The shell says whether it shows the website: with `start`, and in a `revealed` message
+    // whenever that changes.
+    function setShown(value) {
+      if (value === shown) return;
+      shown = value;
       if (posted !== NO_RULE || JSON.stringify(rule) !== NO_RULE) log(`website ${shown ? "shown: block lifted" : "hidden: block applies"}`);
       applyRule();
     }
@@ -290,8 +296,6 @@
       }
       if (reloaded) log(`${reloaded} images loading again`);
     }
-    window.addEventListener("focus", () => setTimeout(refreshShown, 0));
-    window.addEventListener("blur", () => setTimeout(refreshShown, 0));
     window.addEventListener("pagehide", () => log(`document left: ${summary()}`));
 
     const api = {
@@ -311,7 +315,7 @@
         applyRule();
       },
     };
-    return { api, settle: () => endEarly("settle") };
+    return { api, settle: () => endEarly("settle"), setShown };
   }
 
   // Wraps the page world's XMLHttpRequest and fetch; `wanted(url)` says whether to copy a
@@ -330,6 +334,8 @@
     // Media, fonts and binary downloads are never copied: they are not text, and while every
     // response is kept early they would crowd out the ones an agent wants.
     const binary = contentType => /^(image|video|audio|font)\/|^application\/octet-stream/.test(String(contentType || "").trim().toLowerCase());
+    // The content types whose arraybuffer or blob XHR bodies are copied as text.
+    const textual = contentType => /json|text\/|javascript|xml|x-www-form-urlencoded/.test(String(contentType || "").toLowerCase());
     const install = (target, name, wrapper, original) => {
       const exported = exportFunction(wrapper, page);
       try {
@@ -358,13 +364,26 @@
           if (!wanted(url)) return;
           if (binary(xhr.getResponseHeader("content-type"))) { counts.skipped++; return; }
           const type = xhr.responseType;
+          const status = xhr.status;
           let text;
           if (type === "" || type === "text") text = xhr.responseText;
           else if (type === "json") {
             const value = xhr.wrappedJSObject.response;
             if (value !== null) text = Reflect.apply(stringify, pageJSON, [value]);
+          } else if ((type === "arraybuffer" || type === "blob") && textual(xhr.getResponseHeader("content-type"))) {
+            // Binary types only when the server calls the body text, as WebView copies them.
+            const value = xhr.response;
+            if (!value) { counts.skipped++; return; }
+            if ((type === "arraybuffer" ? value.byteLength : value.size) > bodyMax) { counts.large++; return; }
+            if (type === "arraybuffer") text = new TextDecoder("utf-8").decode(value);
+            else {
+              value.text().then(
+                body => deliver(url, request.method, status, body, request.sentAt),
+                error => failed("an XHR blob copy", error));
+              return;
+            }
           }
-          deliver(url, request.method, xhr.status, text, request.sentAt);
+          deliver(url, request.method, status, text, request.sentAt);
         } catch (error) {
           failed("an XHR copy", error);
         }

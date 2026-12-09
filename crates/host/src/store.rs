@@ -78,12 +78,12 @@ impl Key {
     }
 }
 
-/// The entity a keyed feed's watch reads: the specification's `key`, or empty when it has none.
+/// The entity a keyed feed's watch reads: the reader specification's `key`, or empty for any
+/// other watch. A DOM list's `key` is a field, not an entity, so it stays out of the store key.
 fn feed_key(spec: &Value) -> String {
-    match spec.get("key") {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::String(key)) => key.clone(),
-        Some(other) => other.to_string(),
+    match (spec.get("reader"), spec.get("key")) {
+        (Some(Value::String(_)), Some(Value::String(key))) => key.clone(),
+        _ => String::new(),
     }
 }
 
