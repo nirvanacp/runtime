@@ -129,11 +129,20 @@
     }
   }
 
-  // The network tap (background.js): the agent's taps, by URL substring, get a copy of each
-  // matching fetch/XHR response of this document as { url, method, status, body }. The port opens
-  // now, at document start, so the background keeps this document's responses until the agent taps.
+  // The network tap: the agent's taps, by URL substring, get a copy of each matching fetch/XHR
+  // response of this document as { url, method, status, body }. The copy is taken in the page world:
+  // the page's own XMLHttpRequest and fetch are wrapped now, at document start, before website
+  // scripts hold references to them. Each wrapper calls the original unchanged and, once the page's
+  // response arrived, reads a copy of its text (a clone, for fetch). Nothing is issued, replayed or
+  // changed. The background's filterResponseData tap cannot be used: a site's service worker (X's)
+  // answers its API requests, and Gecko cannot filter those. The background only blocks types.
+  // Until the agent's first tap (or its settle, or EARLY_MS), copied responses are kept for it.
   function connectNet() {
+    const BODY_MAX = 4 * 1024 * 1024;
+    const EARLY_MS = 10000;
+    const EARLY_MAX = 8 * 1024 * 1024;
     const taps = new Set();
+    let early = { until: Date.now() + EARLY_MS, entries: [], bytes: 0 };
     let netPort = null;
     try {
       netPort = browser.runtime.connect({ name: "net" });
@@ -143,35 +152,132 @@
     const post = message => {
       try { if (netPort) netPort.postMessage(message); } catch (error) { /* The background is gone. */ }
     };
-    const sendTaps = () => {
-      const patterns = new Set();
-      for (const tap of taps) for (const pattern of tap.patterns) patterns.add(pattern);
-      post({ type: "tap", patterns: [...patterns] });
+    // The background keeps no responses for this document: the copies are taken here.
+    post({ type: "settle" });
+
+    const pathOf = url => { try { return new URL(url).pathname; } catch { return "?"; } };
+    const earlyActive = () => {
+      if (early && Date.now() > early.until) endEarly("timeout");
+      return early !== null;
     };
-    if (netPort) {
-      netPort.onMessage.addListener(message => {
-        if (!message || message.type !== "response") return;
-        const response = { url: message.url, method: message.method, status: message.status, body: message.body };
-        for (const tap of [...taps]) {
-          if (!tap.patterns.some(pattern => response.url.includes(pattern))) continue;
-          try { tap.handler(response); } catch (error) { console.error("Genesis net: a tap handler failed", error); }
-        }
-      });
+    const matches = url => {
+      for (const tap of taps) if (tap.patterns.some(pattern => url.includes(pattern))) return true;
+      return false;
+    };
+    const wanted = url => typeof url === "string" && (earlyActive() || matches(url));
+    const dispatch = response => {
+      for (const tap of [...taps]) {
+        if (!tap.patterns.some(pattern => response.url.includes(pattern))) continue;
+        try { tap.handler(response); } catch (error) { console.error("Genesis net: a tap handler failed", error); }
+      }
+    };
+    function endEarly(why) {
+      const kept = early;
+      if (!kept) return;
+      early = null;
+      let replayed = 0;
+      for (const response of kept.entries) {
+        if (matches(response.url)) { replayed++; dispatch(response); }
+      }
+      console.log(`Genesis net: early window ended (${why}): ${kept.entries.length} kept, ${replayed} replayed`);
     }
+    const deliver = (url, method, status, body) => {
+      if (typeof body !== "string" || body.length > BODY_MAX) return;
+      const response = { url, method, status, body };
+      if (earlyActive()) {
+        if (early.bytes + body.length > EARLY_MAX) return;
+        early.bytes += body.length;
+        early.entries.push(response);
+        return;
+      }
+      console.log(`Genesis net: delivered ${method} ${pathOf(url)} ${status} ${body.length}B`);
+      dispatch(response);
+    };
+    wrapPage(wanted, deliver);
+
     const api = {
       tap(patterns, handler) {
         const tap = { patterns: [...patterns].map(String).filter(Boolean), handler };
         taps.add(tap);
-        sendTaps();
-        return () => {
-          if (taps.delete(tap)) sendTaps();
-        };
+        endEarly("tap");
+        return () => { taps.delete(tap); };
       },
       block(types) {
         post({ type: "block", types: [...types].map(String) });
       },
     };
-    return { api, settle: () => post({ type: "settle" }) };
+    return { api, settle: () => endEarly("settle") };
+  }
+
+  // Wraps the page world's XMLHttpRequest and fetch; `wanted(url)` says whether to copy a response,
+  // `deliver(url, method, status, text)` takes the copy. A failure here never reaches the page.
+  // The originals are called with this world's Reflect.apply: the page's own apply cannot read an
+  // argument array made here.
+  function wrapPage(wanted, deliver) {
+    const page = window.wrappedJSObject;
+    const absolute = url => { try { return new URL(String(url), location.href).href; } catch { return ""; } };
+    try {
+      const proto = page.XMLHttpRequest.prototype;
+      const open = proto.open;
+      const send = proto.send;
+      const opened = new WeakMap();
+      proto.open = exportFunction(function (method, url, ...rest) {
+        try { opened.set(this, { method: String(method).toUpperCase(), url: absolute(url) }); } catch { /* Not copied. */ }
+        return Reflect.apply(open, this, [method, url, ...rest]);
+      }, page);
+      proto.send = exportFunction(function (...args) {
+        try {
+          const request = opened.get(this);
+          if (request && wanted(request.url)) {
+            const xhr = this;
+            xhr.addEventListener("load", () => {
+              try {
+                const url = xhr.responseURL || request.url;
+                if (!wanted(url)) return;
+                const type = xhr.responseType;
+                let text = null;
+                if (type === "" || type === "text") text = xhr.responseText;
+                else if (type === "json") text = page.JSON.stringify(xhr.wrappedJSObject.response);
+                deliver(url, request.method, xhr.status, text);
+              } catch (error) { console.error("Genesis net: an XHR copy failed", error); }
+            });
+          }
+        } catch { /* Not copied. */ }
+        return Reflect.apply(send, this, args);
+      }, page);
+    } catch (error) {
+      console.error("Genesis net: XMLHttpRequest not wrapped", error);
+    }
+    try {
+      const fetch = page.fetch;
+      page.fetch = exportFunction(function (input, init) {
+        const result = Reflect.apply(fetch, page, [...arguments]);
+        try {
+          let url = "";
+          let method = "GET";
+          if (typeof input === "string") url = absolute(input);
+          else if (input && typeof input.url === "string") { url = input.url; method = String(input.method || "GET"); }
+          else url = absolute(input);
+          if (init && init.method) method = String(init.method);
+          method = method.toUpperCase();
+          if (wanted(url)) {
+            result.then(response => {
+              try {
+                const finalUrl = response.url || url;
+                if (!wanted(finalUrl)) return;
+                const status = response.status;
+                response.clone().text().then(
+                  text => deliver(finalUrl, method, status, String(text)),
+                  () => { /* The body did not arrive; the page sees the same. */ });
+              } catch (error) { console.error("Genesis net: a fetch copy failed", error); }
+            }, () => { /* The request failed; the page sees the same. */ });
+          }
+        } catch (error) { console.error("Genesis net: a fetch copy failed", error); }
+        return result;
+      }, page);
+    } catch (error) {
+      console.error("Genesis net: fetch not wrapped", error);
+    }
   }
 
   // A tapped link that opens a new window goes to the shell instead, which decides where it opens,
