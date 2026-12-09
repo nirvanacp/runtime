@@ -8,6 +8,7 @@
   const port = browser.runtime.connectNative("genesis");
   const listeners = [];
   let started = false;
+  const net = connectNet();
 
   // The agent patches History.prototype in this world. Website calls go through the page world's
   // prototype, so its pushState and replaceState forward to this world's, where the agent sees them.
@@ -26,8 +27,14 @@
           postMessage(text) { port.postMessage({ type: "message", data: String(text) }); },
           addEventListener(type, listener) { if (type === "message") listeners.push(listener); },
         };
+        window.__genesisNet = net.api;
         // page.js is the applet's built agent; the shell sends it only for the declared origins.
-        (0, eval)(message.code);
+        try {
+          (0, eval)(message.code);
+        } finally {
+          // The agent taps while it starts; without a tap, the responses kept for it are let go.
+          net.settle();
+        }
         return;
       case "message":
         for (const listener of [...listeners]) listener({ data: message.data });
@@ -120,6 +127,51 @@
     } catch (error) {
       return 0;
     }
+  }
+
+  // The network tap (background.js): the agent's taps, by URL substring, get a copy of each
+  // matching fetch/XHR response of this document as { url, method, status, body }. The port opens
+  // now, at document start, so the background keeps this document's responses until the agent taps.
+  function connectNet() {
+    const taps = new Set();
+    let netPort = null;
+    try {
+      netPort = browser.runtime.connect({ name: "net" });
+    } catch (error) {
+      console.error("Genesis net: no port to the background", error);
+    }
+    const post = message => {
+      try { if (netPort) netPort.postMessage(message); } catch (error) { /* The background is gone. */ }
+    };
+    const sendTaps = () => {
+      const patterns = new Set();
+      for (const tap of taps) for (const pattern of tap.patterns) patterns.add(pattern);
+      post({ type: "tap", patterns: [...patterns] });
+    };
+    if (netPort) {
+      netPort.onMessage.addListener(message => {
+        if (!message || message.type !== "response") return;
+        const response = { url: message.url, method: message.method, status: message.status, body: message.body };
+        for (const tap of [...taps]) {
+          if (!tap.patterns.some(pattern => response.url.includes(pattern))) continue;
+          try { tap.handler(response); } catch (error) { console.error("Genesis net: a tap handler failed", error); }
+        }
+      });
+    }
+    const api = {
+      tap(patterns, handler) {
+        const tap = { patterns: [...patterns].map(String).filter(Boolean), handler };
+        taps.add(tap);
+        sendTaps();
+        return () => {
+          if (taps.delete(tap)) sendTaps();
+        };
+      },
+      block(types) {
+        post({ type: "block", types: [...types].map(String) });
+      },
+    };
+    return { api, settle: () => post({ type: "settle" }) };
   }
 
   // A tapped link that opens a new window goes to the shell instead, which decides where it opens,
