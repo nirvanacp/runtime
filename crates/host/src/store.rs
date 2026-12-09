@@ -7,10 +7,15 @@
 //! arrived, drops the value and sends `StoreResync`, so the host asks the page for a snapshot. A
 //! value is never served once a message of its stream went missing.
 //!
+//! A value is kept per watch, URL and, for a keyed feed's watch, the key its specification names,
+//! so each entity of a keyed feed keeps its own value. An applet keeps at most `VALUES_MAX` values
+//! and `KEPT_MAX_BYTES` of them; past either, the least recently used go.
+//!
 //! The values of watches subscribed with `persist` are also written to
 //! `<files>/applets/<applet>/store/<hash>.json`, at most once per `WRITE_INTERVAL_MS` per value
 //! and `PERSISTED_MAX_BYTES` per applet, and read back the first time the applet asks for one
-//! after a start. A file older than `PERSISTED_MAX_AGE_MS` is deleted unread.
+//! after a start. A file older than `PERSISTED_MAX_AGE_MS` is deleted unread. A file records when
+//! its value was last used, so the least recently used values go first after a restart too.
 //!
 //! A website often renders after the page's first read, and no message says that an empty page
 //! is done: a covered page can rest, or stall, with its list still empty. So a value that read
@@ -40,6 +45,8 @@ use std::{
 const QUEUED_MAX: usize = 256;
 /// Values kept per applet; another drops the least recently used.
 const VALUES_MAX: usize = 64;
+/// The values one applet keeps in memory, as JSON, at most; past it the least recently used go.
+const KEPT_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// The largest value kept, as JSON. A larger one is followed but not kept.
 const VALUE_MAX_BYTES: usize = 256 * 1024;
 /// A persisted value is written at most this often.
@@ -53,17 +60,30 @@ const PERSISTED_MAX_AGE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const NO_POSITION: u64 = u64::MAX;
 
 /// One value: the applet's watch `stream` in `context`, read from `url` without its fragment.
+/// `feed_key` is the entity a keyed feed's watch reads (`key` in its specification), or empty.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     pub applet_id: String,
     pub context: String,
     pub stream: String,
     pub url: String,
+    pub feed_key: String,
 }
 
 impl Key {
-    pub fn new(applet_id: &str, context: &str, stream: &str, url: &str) -> Self {
-        Self { applet_id: applet_id.into(), context: context.into(), stream: stream.into(), url: without_fragment(url).into() }
+    /// The key of the watch `stream` subscribed with `spec`.
+    pub fn new(applet_id: &str, context: &str, stream: &str, url: &str, spec: &Value) -> Self {
+        let feed_key = feed_key(spec);
+        Self { applet_id: applet_id.into(), context: context.into(), stream: stream.into(), url: without_fragment(url).into(), feed_key }
+    }
+}
+
+/// The entity a keyed feed's watch reads: the specification's `key`, or empty when it has none.
+fn feed_key(spec: &Value) -> String {
+    match spec.get("key") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(key)) => key.clone(),
+        Some(other) => other.to_string(),
     }
 }
 
@@ -249,8 +269,10 @@ struct Entry {
     /// The value with data that an empty snapshot, or a patch that emptied the list, replaced,
     /// and when it last changed.
     before: Option<(Value, u64)>,
-    /// When the entry was last used, for least-recently-used eviction.
+    /// When the entry was last used (the thread's counter), for least-recently-used eviction.
     used: u64,
+    /// Epoch milliseconds of the last use, written to the file so the order survives a restart.
+    used_ms: u64,
     persist: bool,
     /// The value changed since it was last written.
     unsaved: bool,
@@ -260,6 +282,11 @@ struct Entry {
 }
 
 impl Entry {
+    /// The bytes of the value kept in memory, about; a value too large to keep counts nothing.
+    fn kept_bytes(&self) -> usize {
+        if self.snapshot.is_some() { self.size_estimate } else { 0 }
+    }
+
     /// The value a lookup is answered with, and when it last changed: the value itself when it
     /// has data, or else the one with data it replaced.
     fn cached(&self) -> Option<(Value, u64)> {
@@ -295,8 +322,14 @@ struct Saved {
     context: String,
     stream: String,
     url: String,
+    /// The keyed feed's entity; absent for every other watch.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    key: String,
     spec: u64,
     at: u64,
+    /// Epoch milliseconds of the value's last use before the write; absent in older files.
+    #[serde(default)]
+    used: u64,
     snapshot: Value,
 }
 
@@ -340,7 +373,7 @@ impl Store {
             let before = empty_since.and(old).filter(|e| e.spec == spec).and_then(Entry::with_data);
             // A value too large to keep leaves no file either: the file would be older than the page.
             let unpersist = !persist || snapshot.is_none();
-            let entry = Entry { spec, generation, n, seq, snapshot, size_estimate, at, empty_since, before, used: self.clock, persist, unsaved: true, written_ms, saved_bytes };
+            let entry = Entry { spec, generation, n, seq, snapshot, size_estimate, at, empty_since, before, used: self.clock, used_ms: at, persist, unsaved: true, written_ms, saved_bytes };
             self.values.insert(key.clone(), entry);
             self.unpersist_if(&key, unpersist);
             self.evict(&key.applet_id);
@@ -360,6 +393,7 @@ impl Store {
         }
         entry.seq = seq;
         entry.used = self.clock;
+        entry.used_ms = crate::host::now_ms();
         if kind == EmitKind::Status {
             if data.get("status").and_then(Value::as_str) == Some("error") {
                 entry.generation = NO_POSITION;
@@ -404,8 +438,9 @@ impl Store {
         self.clock += 1;
         let entry = self.values.get_mut(&key).filter(|e| e.spec == spec)?;
         entry.used = self.clock;
+        entry.used_ms = crate::host::now_ms();
         let (snapshot, at) = entry.cached()?;
-        let Key { applet_id, context, stream, url } = key;
+        let Key { applet_id, context, stream, url, .. } = key;
         Some(ShellEvent::StoreCached { applet_id, context, stream, serial, url, at, snapshot })
     }
 
@@ -446,22 +481,28 @@ impl Store {
         }
     }
 
-    /// Drops the applet's least recently used values past `VALUES_MAX`.
+    /// Drops the applet's least recently used values past `VALUES_MAX` or `KEPT_MAX_BYTES`.
     fn evict(&mut self, applet_id: &str) {
         loop {
-            let mut kept = self.values.iter().filter(|(k, _)| k.applet_id == applet_id);
-            if kept.clone().count() <= VALUES_MAX {
+            let kept = self.values.iter().filter(|(k, _)| k.applet_id == applet_id);
+            let (count, bytes) = kept.clone().fold((0, 0), |(count, bytes), (_, e)| (count + 1, bytes + e.kept_bytes()));
+            if count <= VALUES_MAX && bytes <= KEPT_MAX_BYTES {
                 return;
             }
-            let Some(oldest) = kept.by_ref().min_by_key(|(_, e)| e.used).map(|(k, _)| k.clone()) else { return };
+            let Some(oldest) = kept.min_by_key(|(_, e)| e.used).map(|(k, _)| k.clone()) else { return };
             self.remove(&oldest);
         }
     }
 
     // ---- Persistence -------------------------------------------------------------------------
 
+    /// The value's file. A key without a feed key keeps the name it had before keyed feeds.
     fn file(&self, key: &Key) -> PathBuf {
-        let name = fnv(format!("{}\0{}\0{}", key.context, key.stream, key.url).as_bytes());
+        let mut name = format!("{}\0{}\0{}", key.context, key.stream, key.url);
+        if !key.feed_key.is_empty() {
+            name = format!("{name}\0{}", key.feed_key);
+        }
+        let name = fnv(name.as_bytes());
         self.root.join(&key.applet_id).join("store").join(format!("{name:016x}.json"))
     }
 
@@ -493,8 +534,10 @@ impl Store {
                 context: key.context.clone(),
                 stream: key.stream.clone(),
                 url: key.url.clone(),
+                key: key.feed_key.clone(),
                 spec: entry.spec,
                 at: entry.at,
+                used: entry.used_ms,
                 snapshot: entry.snapshot.clone().unwrap_or_default(),
             };
             let Ok(bytes) = serde_json::to_vec(&saved) else { continue };
@@ -537,6 +580,7 @@ impl Store {
         let Ok(entries) = std::fs::read_dir(&directory) else { return };
         let oldest = crate::host::now_ms().saturating_sub(PERSISTED_MAX_AGE_MS);
         let (mut values, mut bytes, mut deleted) = (0, 0, 0);
+        let mut found = Vec::new();
         for path in entries.filter_map(|e| Some(e.ok()?.path())) {
             let read = std::fs::read(&path).ok().and_then(|b| Some((b.len() as u64, serde_json::from_slice::<Saved>(&b).ok()?)));
             let Some((size, saved)) = read.filter(|(_, s)| s.at >= oldest) else {
@@ -544,7 +588,7 @@ impl Store {
                 deleted += 1;
                 continue;
             };
-            let key = Key { applet_id: applet_id.into(), context: saved.context, stream: saved.stream, url: saved.url };
+            let key = Key { applet_id: applet_id.into(), context: saved.context, stream: saved.stream, url: saved.url, feed_key: saved.key };
             if self.file(&key) != path || self.values.contains_key(&key) {
                 let _ = std::fs::remove_file(&path);
                 deleted += 1;
@@ -562,14 +606,22 @@ impl Store {
                 empty_since: None,
                 before: None,
                 used: 0,
+                used_ms: saved.used.max(saved.at),
                 persist: true,
                 unsaved: false,
                 written_ms: Some(0),
                 saved_bytes: size,
             };
-            self.values.insert(key, entry);
+            found.push((key, entry));
             values += 1;
             bytes += size;
+        }
+        // The values go in their order of last use, all before anything used since the start.
+        found.sort_by_key(|(_, e)| e.used_ms);
+        for (key, mut entry) in found {
+            self.clock += 1;
+            entry.used = self.clock;
+            self.values.insert(key, entry);
         }
         self.evict(applet_id);
         self.limit_files(applet_id);
@@ -631,11 +683,11 @@ mod tests {
     fn snapshot(order: &[&str]) -> Emit {
         let records: serde_json::Map<String, Value> = order.iter().map(|k| (k.to_string(), json!({ "id": k }))).collect();
         let data = json!({ "status": "ready", "order": order, "records": records });
-        Emit { key: Key::new("a", "c", "home", "https://example.com/home"), spec: 1, kind: EmitKind::Snapshot, generation: 1, n: 1, seq: 0, data: serde_json::to_vec(&data).expect("json"), persist: true }
+        Emit { key: Key::new("a", "c", "home", "https://example.com/home", &json!({})), spec: 1, kind: EmitKind::Snapshot, generation: 1, n: 1, seq: 0, data: serde_json::to_vec(&data).expect("json"), persist: true }
     }
 
     fn cached_order(store: &mut Store) -> Option<Value> {
-        match store.get(Key::new("a", "c", "home", "https://example.com/home"), 1, 1)? {
+        match store.get(Key::new("a", "c", "home", "https://example.com/home", &json!({})), 1, 1)? {
             ShellEvent::StoreCached { snapshot, .. } => snapshot.get("order").cloned(),
             _ => None,
         }
