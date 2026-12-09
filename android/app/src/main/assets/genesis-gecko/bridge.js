@@ -3,6 +3,33 @@
 // The shell answers with `start` only on the context's declared origins; only then does the page
 // agent (`page.js`) run, here, with `window.__genesisBridge` as WebView gives it. Website scripts
 // never see the bridge or the agent, which live in this world.
+//
+// The agent also gets `window.__genesisNet`, here and only here, set just before it runs. Its
+// contract is the same as the one WebView's document-start script gives:
+//
+//   window.__genesisNet = {
+//     tap(patterns: string[], handler: (r: { url: string, method: string, status: number, body: string }) => void): () => void,
+//     block(rule: { types?: ("image" | "media" | "font")[], urls?: string[] }): void,
+//   }
+//
+// - `tap`: `handler` gets a copy of each response of this document's own `fetch` and
+//   `XMLHttpRequest` whose final URL contains one of `patterns` (plain substrings; empty ones are
+//   dropped). `url` is the absolute final URL, `method` upper case, `body` the response text (an
+//   XHR with responseType "json" is serialised again). Each handler gets its own object. Nothing
+//   is issued, replayed or changed: the wrappers call the page's originals unchanged and copy what
+//   the page got, a fetch response from a clone read off the page's path. The returned function
+//   ends the tap. Not delivered: bodies over 4 MiB, opaque responses, event streams, image, video,
+//   audio, font and octet-stream content types, failed and aborted requests, and XHR
+//   responseTypes other than "", "text" and "json". A handler's error, thrown or rejected, is
+//   logged here and never reaches the website.
+// - Early responses: from document start until the agent's start has run (or 10 s), responses
+//   are kept, up to 8 MiB; then each tap made by that time gets its matches, in arrival order.
+// - `block`: the rule for this document; each call replaces the last. `types` cancel the page's
+//   images, media or fonts; `urls` cancel any request whose whole URL matches a `*` glob (`*`
+//   stands for any run of characters). The document's own load is never cancelled. The rule holds
+//   only while the website is hidden: it is lifted while the page has focus (the shell focuses the
+//   context it shows), and images it broke load again then. An array is taken as `{ types }`;
+//   unknown types and empty patterns are ignored.
 (() => {
   if (window.top !== window) return;
   const port = browser.runtime.connectNative("genesis");
@@ -32,7 +59,7 @@
         try {
           (0, eval)(message.code);
         } finally {
-          // The agent taps while it starts; without a tap, the responses kept for it are let go.
+          // The taps the agent made while it started get the responses kept for them; the rest go.
           net.settle();
         }
         return;
@@ -129,154 +156,323 @@
     }
   }
 
-  // The network tap: the agent's taps, by URL substring, get a copy of each matching fetch/XHR
-  // response of this document as { url, method, status, body }. The copy is taken in the page world:
-  // the page's own XMLHttpRequest and fetch are wrapped now, at document start, before website
-  // scripts hold references to them. Each wrapper calls the original unchanged and, once the page's
-  // response arrived, reads a copy of its text (a clone, for fetch). Nothing is issued, replayed or
-  // changed. The background's filterResponseData tap cannot be used: a site's service worker (X's)
-  // answers its API requests, and Gecko cannot filter those. The background only blocks types.
-  // Until the agent's first tap (or its settle, or EARLY_MS), copied responses are kept for it.
+  // The network tap and blocking behind `window.__genesisNet` (contract at the top of this file).
+  // The copies are taken in the page world: its XMLHttpRequest and fetch are wrapped now, at
+  // document start, before website scripts hold references to them. The background only cancels
+  // the requests the block rule names. Logs (GeckoConsole in a debuggable build) carry counts and
+  // URL paths, never the query string or response content.
   function connectNet() {
     const BODY_MAX = 4 * 1024 * 1024;
     const EARLY_MS = 10000;
     const EARLY_MAX = 8 * 1024 * 1024;
+    const BLOCKABLE = ["image", "media", "font"];
+    const NO_RULE = JSON.stringify({ types: [], urls: [] });
     const taps = new Set();
-    let early = { until: Date.now() + EARLY_MS, entries: [], bytes: 0 };
+    const counts = { delivered: 0, kept: 0, replayed: 0, large: 0, full: 0, skipped: 0, aborted: 0, failed: 0, handlerErrors: 0 };
+    let early = { entries: [], bytes: 0 };
+    const earlyTimer = setTimeout(() => endEarly("timeout"), EARLY_MS);
+    let rule = { types: [], urls: [] };
+    let shown = false;
+    try { shown = document.hasFocus(); } catch (error) { /* Taken as hidden. */ }
+    let posted = NO_RULE;
+    let broke = false;
+
+    const log = message => console.log("Genesis net: " + message);
+    const summary = () => Object.entries(counts).map(([name, count]) => `${name} ${count}`).join(", ");
+    const pathOf = url => { try { return new URL(url).pathname; } catch (error) { return "?"; } };
+
     let netPort = null;
     try {
       netPort = browser.runtime.connect({ name: "net" });
+      netPort.onMessage.addListener(message => {
+        // The background lifted the rule: the images it cancelled can load now.
+        if (message && message.type === "applied" && !message.blocking && shown && broke) {
+          broke = false;
+          reloadImages();
+        }
+      });
     } catch (error) {
       console.error("Genesis net: no port to the background", error);
     }
     const post = message => {
       try { if (netPort) netPort.postMessage(message); } catch (error) { /* The background is gone. */ }
     };
-    // The background keeps no responses for this document: the copies are taken here.
-    post({ type: "settle" });
 
-    const pathOf = url => { try { return new URL(url).pathname; } catch { return "?"; } };
-    const earlyActive = () => {
-      if (early && Date.now() > early.until) endEarly("timeout");
-      return early !== null;
-    };
+    const matching = (tap, url) => tap.patterns.some(pattern => url.includes(pattern));
     const matches = url => {
-      for (const tap of taps) if (tap.patterns.some(pattern => url.includes(pattern))) return true;
+      for (const tap of taps) if (matching(tap, url)) return true;
       return false;
     };
-    const wanted = url => typeof url === "string" && (earlyActive() || matches(url));
-    const dispatch = response => {
+    const wanted = url => typeof url === "string" && url !== "" && (early !== null || matches(url));
+
+    function handlerFailed(error) {
+      counts.handlerErrors++;
+      console.error("Genesis net: a tap handler failed", error);
+    }
+    function dispatch(response) {
       for (const tap of [...taps]) {
-        if (!tap.patterns.some(pattern => response.url.includes(pattern))) continue;
-        try { tap.handler(response); } catch (error) { console.error("Genesis net: a tap handler failed", error); }
+        if (!taps.has(tap) || !matching(tap, response.url)) continue;
+        try {
+          const result = tap.handler({ ...response });
+          if (result && typeof result.then === "function") result.then(undefined, handlerFailed);
+        } catch (error) {
+          handlerFailed(error);
+        }
       }
-    };
+    }
     function endEarly(why) {
       const kept = early;
       if (!kept) return;
       early = null;
-      let replayed = 0;
+      clearTimeout(earlyTimer);
       for (const response of kept.entries) {
-        if (matches(response.url)) { replayed++; dispatch(response); }
+        if (!matches(response.url)) continue;
+        counts.replayed++;
+        dispatch(response);
       }
-      console.log(`Genesis net: early window ended (${why}): ${kept.entries.length} kept, ${replayed} replayed`);
+      log(`early window ended (${why}): ${taps.size} taps; ${summary()}`);
     }
     const deliver = (url, method, status, body, sentAt) => {
-      if (typeof body !== "string" || body.length > BODY_MAX) return;
-      const response = { url, method, status, body };
-      if (earlyActive()) {
-        if (early.bytes + body.length > EARLY_MAX) return;
-        early.bytes += body.length;
-        early.entries.push(response);
+      if (typeof body !== "string") { counts.skipped++; return; }
+      if (body.length > BODY_MAX) {
+        counts.large++;
+        log(`not copied ${method} ${pathOf(url)}: over ${BODY_MAX}B`);
         return;
       }
-      console.log(`Genesis net: delivered ${method} ${pathOf(url)} ${status} ${body.length}B, sent ${Date.now() - sentAt}ms ago`);
+      const response = { url, method, status, body };
+      if (early) {
+        if (early.bytes + body.length > EARLY_MAX) {
+          counts.full++;
+          log(`dropped early ${method} ${pathOf(url)} ${body.length}B: early window full`);
+          return;
+        }
+        early.bytes += body.length;
+        early.entries.push(response);
+        counts.kept++;
+        return;
+      }
+      if (!matches(url)) return;
+      counts.delivered++;
+      log(`#${counts.delivered} delivered ${method} ${pathOf(url)} ${status} ${body.length}B, sent ${Date.now() - sentAt}ms ago`);
       dispatch(response);
     };
-    wrapPage(wanted, deliver);
+    wrapPage(wanted, deliver, counts, BODY_MAX);
+
+    // The rule in force: the agent's while the website is hidden, none while it is shown.
+    function applyRule() {
+      const effective = shown ? { types: [], urls: [] } : rule;
+      const text = JSON.stringify(effective);
+      if (text === posted) return;
+      posted = text;
+      if (text !== NO_RULE) broke = true;
+      post({ type: "block", types: effective.types, urls: effective.urls });
+    }
+    // The shell focuses the context it shows and takes the focus away when it hides it.
+    function refreshShown() {
+      let now;
+      try { now = document.hasFocus(); } catch (error) { return; }
+      if (now === shown) return;
+      shown = now;
+      if (posted !== NO_RULE || JSON.stringify(rule) !== NO_RULE) log(`website ${shown ? "shown: block lifted" : "hidden: block applies"}`);
+      applyRule();
+    }
+    // An image whose load the rule cancelled loads again when its source is set again.
+    function reloadImages() {
+      let reloaded = 0;
+      for (const image of Array.from(document.images)) {
+        try {
+          if (!image.complete || image.naturalWidth !== 0) continue;
+          const name = image.hasAttribute("src") ? "src" : image.hasAttribute("srcset") ? "srcset" : null;
+          if (!name) continue;
+          image.setAttribute(name, image.getAttribute(name));
+          reloaded++;
+        } catch (error) { /* Left as it is. */ }
+      }
+      if (reloaded) log(`${reloaded} images loading again`);
+    }
+    window.addEventListener("focus", () => setTimeout(refreshShown, 0));
+    window.addEventListener("blur", () => setTimeout(refreshShown, 0));
+    window.addEventListener("pagehide", () => log(`document left: ${summary()}`));
 
     const api = {
       tap(patterns, handler) {
-        const tap = { patterns: [...patterns].map(String).filter(Boolean), handler };
+        const list = Array.isArray(patterns) ? patterns.filter(pattern => typeof pattern === "string" && pattern !== "") : [];
+        if (typeof handler !== "function" || !list.length) return () => {};
+        const tap = { patterns: list, handler };
         taps.add(tap);
-        endEarly("tap");
         return () => { taps.delete(tap); };
       },
-      block(types) {
-        post({ type: "block", types: [...types].map(String) });
+      block(input) {
+        const source = Array.isArray(input) ? { types: input } : input && typeof input === "object" ? input : {};
+        const types = Array.isArray(source.types) ? BLOCKABLE.filter(type => source.types.includes(type)) : [];
+        const urls = Array.isArray(source.urls) ? source.urls.filter(url => typeof url === "string" && url !== "") : [];
+        rule = { types, urls };
+        log(`block asked: types [${types.join(", ")}], ${urls.length} URL patterns; website ${shown ? "shown" : "hidden"}`);
+        applyRule();
       },
     };
     return { api, settle: () => endEarly("settle") };
   }
 
-  // Wraps the page world's XMLHttpRequest and fetch; `wanted(url)` says whether to copy a response,
-  // `deliver(url, method, status, text)` takes the copy. A failure here never reaches the page.
-  // The originals are called with this world's Reflect.apply: the page's own apply cannot read an
-  // argument array made here.
-  function wrapPage(wanted, deliver) {
+  // Wraps the page world's XMLHttpRequest and fetch; `wanted(url)` says whether to copy a
+  // response, `deliver(url, method, status, text, sentAt)` takes the copy. The wrappers call the
+  // originals with the page's own arguments and `this`, so the page sees what the originals do,
+  // their errors included; a failure of the copy never reaches the page. Exported functions are
+  // native to the page: their `toString` reads as native code and they take the inner function's
+  // name; their `length` is set to the original's.
+  function wrapPage(wanted, deliver, counts, bodyMax) {
     const page = window.wrappedJSObject;
-    const absolute = url => { try { return new URL(String(url), location.href).href; } catch { return ""; } };
+    const stringify = page.JSON.stringify;
+    const pageJSON = page.JSON;
+    const absolute = url => { try { return new URL(String(url), location.href).href; } catch (error) { return ""; } };
+    // A page object as seen through its Xray: calls on it skip anything the page replaced.
+    const xray = value => (typeof XPCNativeWrapper === "function" ? XPCNativeWrapper(value) : value);
+    // Media, fonts and binary downloads are never copied: they are not text, and while every
+    // response is kept early they would crowd out the ones an agent wants.
+    const binary = contentType => /^(image|video|audio|font)\/|^application\/octet-stream/.test(String(contentType || "").trim().toLowerCase());
+    const install = (target, name, wrapper, original) => {
+      const exported = exportFunction(wrapper, page);
+      try {
+        page.Object.defineProperty(exported, "length", cloneInto({ value: original.length, writable: false, enumerable: false, configurable: true }, page));
+      } catch (error) { /* Keeps the forwarder's length. */ }
+      target[name] = exported;
+    };
+    const failed = (what, error) => {
+      counts.failed++;
+      console.error("Genesis net: " + what + " failed", error);
+    };
+
     try {
       const proto = page.XMLHttpRequest.prototype;
-      const open = proto.open;
-      const send = proto.send;
+      const originalOpen = proto.open;
+      const originalSend = proto.send;
+      // By request: { method, url, copy, sentAt }; `copy` is set when a send is to be copied.
       const opened = new WeakMap();
-      proto.open = exportFunction(function (method, url, ...rest) {
-        try { opened.set(this, { method: String(method).toUpperCase(), url: absolute(url) }); } catch { /* Not copied. */ }
-        return Reflect.apply(open, this, [method, url, ...rest]);
-      }, page);
-      proto.send = exportFunction(function (...args) {
+      const listening = new WeakSet();
+      const copyXhr = xhr => {
+        try {
+          const request = opened.get(xhr);
+          if (!request || !request.copy) return;
+          request.copy = false;
+          const url = xhr.responseURL || request.url;
+          if (!wanted(url)) return;
+          if (binary(xhr.getResponseHeader("content-type"))) { counts.skipped++; return; }
+          const type = xhr.responseType;
+          let text;
+          if (type === "" || type === "text") text = xhr.responseText;
+          else if (type === "json") {
+            const value = xhr.wrappedJSObject.response;
+            if (value !== null) text = Reflect.apply(stringify, pageJSON, [value]);
+          }
+          deliver(url, request.method, xhr.status, text, request.sentAt);
+        } catch (error) {
+          failed("an XHR copy", error);
+        }
+      };
+      install(proto, "open", function open(method, url) {
+        try { opened.set(this, { method: String(method).toUpperCase(), url: absolute(url), copy: false, sentAt: 0 }); } catch (error) { /* Not copied. */ }
+        return Reflect.apply(originalOpen, this, arguments);
+      }, originalOpen);
+      install(proto, "send", function send() {
         try {
           const request = opened.get(this);
-          if (request && wanted(request.url)) {
-            const xhr = this;
-            const sentAt = Date.now();
-            xhr.addEventListener("load", () => {
-              try {
-                const url = xhr.responseURL || request.url;
-                if (!wanted(url)) return;
-                const type = xhr.responseType;
-                let text = null;
-                if (type === "" || type === "text") text = xhr.responseText;
-                else if (type === "json") text = page.JSON.stringify(xhr.wrappedJSObject.response);
-                deliver(url, request.method, xhr.status, text, sentAt);
-              } catch (error) { console.error("Genesis net: an XHR copy failed", error); }
-            });
+          if (request) {
+            request.copy = wanted(request.url);
+            request.sentAt = Date.now();
+            if (request.copy && !listening.has(this)) {
+              // One listener per request object, for every send on it: it reads the current send.
+              const xhr = this;
+              listening.add(xhr);
+              xhr.addEventListener("load", () => copyXhr(xhr));
+            }
           }
-        } catch { /* Not copied. */ }
-        return Reflect.apply(send, this, args);
-      }, page);
+        } catch (error) { /* Not copied. */ }
+        return Reflect.apply(originalSend, this, arguments);
+      }, originalSend);
     } catch (error) {
       console.error("Genesis net: XMLHttpRequest not wrapped", error);
     }
+
+    // Reads a fetch response's clone, chunk by chunk, and gives up past `bodyMax` bytes, so a long
+    // or endless body is never held whole.
+    const readBody = (stream, done) => {
+      const reader = stream.getReader();
+      const decoder = new TextDecoder("utf-8");
+      const parts = [];
+      let bytes = 0;
+      const next = () => {
+        reader.read().then(result => {
+          try {
+            const chunk = result.wrappedJSObject || result;
+            if (chunk.done) {
+              parts.push(decoder.decode());
+              done(parts.join(""));
+              return;
+            }
+            bytes += chunk.value.byteLength;
+            if (bytes > bodyMax) {
+              parts.length = 0;
+              done(null, true);
+              reader.cancel().then(undefined, () => {});
+              return;
+            }
+            parts.push(decoder.decode(chunk.value, { stream: true }));
+            next();
+          } catch (error) {
+            failed("a fetch body copy", error);
+            try { reader.cancel().then(undefined, () => {}); } catch (cancelError) { /* Already gone. */ }
+          }
+        }, () => { counts.aborted++; });
+      };
+      next();
+    };
+    const copyFetch = (response, method, requestUrl, sentAt) => {
+      try {
+        const url = response.url || requestUrl;
+        if (!wanted(url)) return;
+        if (response.type === "opaque" || response.type === "opaqueredirect") { counts.skipped++; return; }
+        const headers = response.headers;
+        if (Number(headers.get("content-length")) > bodyMax) { counts.large++; return; }
+        const contentType = headers.get("content-type");
+        if (binary(contentType) || String(contentType || "").toLowerCase().includes("text/event-stream")) { counts.skipped++; return; }
+        const status = response.status;
+        const body = response.clone().body;
+        if (!body) { deliver(url, method, status, "", sentAt); return; }
+        readBody(body, (text, tooLarge) => {
+          if (tooLarge) counts.large++;
+          else deliver(url, method, status, text, sentAt);
+        });
+      } catch (error) {
+        failed("a fetch copy", error);
+      }
+    };
     try {
-      const fetch = page.fetch;
-      page.fetch = exportFunction(function (input, init) {
+      const originalFetch = page.fetch;
+      install(page, "fetch", function fetch(input, init) {
         const sentAt = Date.now();
-        const result = Reflect.apply(fetch, page, [...arguments]);
+        const result = Reflect.apply(originalFetch, page, arguments);
         try {
-          let url = "";
+          let url;
           let method = "GET";
           if (typeof input === "string") url = absolute(input);
-          else if (input && typeof input.url === "string") { url = input.url; method = String(input.method || "GET"); }
-          else url = absolute(input);
-          if (init && init.method) method = String(init.method);
+          else if (input && typeof input.url === "string" && typeof input.method === "string") {
+            // A Request.
+            url = input.url;
+            method = input.method;
+          } else url = absolute(input);
+          if (init && init.method !== undefined && init.method !== null) method = String(init.method);
           method = method.toUpperCase();
           if (wanted(url)) {
-            result.then(response => {
-              try {
-                const finalUrl = response.url || url;
-                if (!wanted(finalUrl)) return;
-                const status = response.status;
-                response.clone().text().then(
-                  text => deliver(finalUrl, method, status, String(text), sentAt),
-                  () => { /* The body did not arrive; the page sees the same. */ });
-              } catch (error) { console.error("Genesis net: a fetch copy failed", error); }
-            }, () => { /* The request failed; the page sees the same. */ });
+            const promise = xray(result);
+            (typeof promise.then === "function" ? promise : result).then(
+              response => copyFetch(response, method, url, sentAt),
+              () => { counts.aborted++; });
           }
-        } catch (error) { console.error("Genesis net: a fetch copy failed", error); }
+        } catch (error) {
+          failed("a fetch copy", error);
+        }
         return result;
-      }, page);
+      }, originalFetch);
     } catch (error) {
       console.error("Genesis net: fetch not wrapped", error);
     }
