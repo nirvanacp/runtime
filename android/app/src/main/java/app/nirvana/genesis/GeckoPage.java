@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import app.nirvana.genesis.ui.Ui;
@@ -369,7 +370,24 @@ final class GeckoPage implements WebsitePage {
 
     @Override public String userAgent() { return GeckoSession.getDefaultUserAgent(); }
 
-    @Override public void input(JSONArray events) throws Input.Refused { Input.dispatch(view, events); }
+    /**
+     * Gecko refuses full screen to a document that is not focused, and a hidden context is not, so
+     * input to a hidden context holding a fullscreen grant focuses it first. The focus goes back
+     * when the grant runs out unused, or when its full screen ends.
+     */
+    @Override public void input(JSONArray events) throws Input.Refused {
+        if (!revealed && SitePolicy.granted(page, SitePolicy.FULLSCREEN)) {
+            session.setFocused(true);
+            main.removeCallbacks(unfocus);
+            main.postDelayed(unfocus, Math.max(0, page.grantUntil - SystemClock.uptimeMillis()));
+        }
+        Input.dispatch(view, events);
+    }
+
+    /** Takes back the focus a fullscreen grant lent a hidden context, unless it is full screen. */
+    private final Runnable unfocus = this::unfocus;
+
+    private void unfocus() { if (!destroyed && !revealed && fullParent == null) session.setFocused(false); }
 
     /** A hidden page loses focus, its page tree for accessibility services and its open dialog; the bridge hears the new state. */
     @Override public void setRevealed(boolean revealed) {
@@ -796,6 +814,7 @@ final class GeckoPage implements WebsitePage {
         page.fullScreen = false;
         ViewGroup parent = fullParent;
         fullParent = null;
+        if (!destroyed) session.setFocused(revealed);
         if (parent == null || destroyed) return;
         if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
         view.setBackground(null);
