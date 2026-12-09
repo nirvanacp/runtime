@@ -181,7 +181,7 @@
       }
       console.log(`Genesis net: early window ended (${why}): ${kept.entries.length} kept, ${replayed} replayed`);
     }
-    const deliver = (url, method, status, body) => {
+    const deliver = (url, method, status, body, sentAt) => {
       if (typeof body !== "string" || body.length > BODY_MAX) return;
       const response = { url, method, status, body };
       if (earlyActive()) {
@@ -190,7 +190,7 @@
         early.entries.push(response);
         return;
       }
-      console.log(`Genesis net: delivered ${method} ${pathOf(url)} ${status} ${body.length}B`);
+      console.log(`Genesis net: delivered ${method} ${pathOf(url)} ${status} ${body.length}B, sent ${Date.now() - sentAt}ms ago`);
       dispatch(response);
     };
     wrapPage(wanted, deliver);
@@ -230,6 +230,7 @@
           const request = opened.get(this);
           if (request && wanted(request.url)) {
             const xhr = this;
+            const sentAt = Date.now();
             xhr.addEventListener("load", () => {
               try {
                 const url = xhr.responseURL || request.url;
@@ -238,7 +239,7 @@
                 let text = null;
                 if (type === "" || type === "text") text = xhr.responseText;
                 else if (type === "json") text = page.JSON.stringify(xhr.wrappedJSObject.response);
-                deliver(url, request.method, xhr.status, text);
+                deliver(url, request.method, xhr.status, text, sentAt);
               } catch (error) { console.error("Genesis net: an XHR copy failed", error); }
             });
           }
@@ -251,6 +252,7 @@
     try {
       const fetch = page.fetch;
       page.fetch = exportFunction(function (input, init) {
+        const sentAt = Date.now();
         const result = Reflect.apply(fetch, page, [...arguments]);
         try {
           let url = "";
@@ -267,7 +269,7 @@
                 if (!wanted(finalUrl)) return;
                 const status = response.status;
                 response.clone().text().then(
-                  text => deliver(finalUrl, method, status, String(text)),
+                  text => deliver(finalUrl, method, status, String(text), sentAt),
                   () => { /* The body did not arrive; the page sees the same. */ });
               } catch (error) { console.error("Genesis net: a fetch copy failed", error); }
             }, () => { /* The request failed; the page sees the same. */ });
