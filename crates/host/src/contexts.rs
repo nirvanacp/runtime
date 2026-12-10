@@ -46,6 +46,12 @@ pub struct ContextView {
     /// When the user last saw the page (`mono_ms`): when the foreground last named it the page it
     /// shows, or stopped doing so, or the page was last revealed or covered. None while never shown.
     pub shown_ms: Option<u64>,
+    /// The current document sent its first data to an open watch: its load is over, and an open
+    /// watch keeps it running instead of resting. Cleared when another document starts.
+    pub has_data: bool,
+    /// When something last needed the started page (`mono_ms`): a call, a load, a dialog, a hold,
+    /// the reveal or the foreground showing it. A lazy context unused this long is released.
+    pub used_ms: u64,
 }
 
 impl ContextView {
@@ -86,6 +92,8 @@ impl ContextView {
             discarded: false,
             lazy: false,
             shown_ms: None,
+            has_data: false,
+            used_ms: 0,
         }
     }
 }

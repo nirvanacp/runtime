@@ -120,7 +120,7 @@ public final class Tokens {
     /** A heading for screen readers. */
     public TextView heading(CharSequence value, Type type) {
         TextView view = text(value, type, onSurface);
-        view.setAccessibilityHeading(true);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(view, true);
         return view;
     }
 
@@ -372,7 +372,7 @@ public final class Tokens {
         row.setPadding(dp(16), 0, dp(close == null ? 16 : 4), 0);
         row.addView(logo(26, true), new LinearLayout.LayoutParams(dp(26), dp(26)));
         TextView text = text(title, Type.TITLE_MEDIUM, onChrome);
-        text.setAccessibilityHeading(true);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(text, true);
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, -2, 1);
         layout.setMarginStart(dp(12));
         row.addView(text, layout);
@@ -397,7 +397,7 @@ public final class Tokens {
     /** An uppercase section label. */
     public TextView section(String label) {
         TextView view = text(label.toUpperCase(), Type.SECTION, onSurfaceVariant);
-        view.setAccessibilityHeading(true);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(view, true);
         view.setPadding(dp(20), dp(20), dp(20), dp(8));
         return view;
     }

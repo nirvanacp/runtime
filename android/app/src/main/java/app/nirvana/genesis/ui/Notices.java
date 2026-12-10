@@ -23,11 +23,12 @@ public final class Notices {
     private static final String REBUILD = "genesis-applet build <dir> && genesis-applet dev install <dir>";
 
     private final Ui ui;
-    private final AddFlow add;
+    /** "Use another version": asks the host for the applet's repository versions. */
+    private final java.util.function.Consumer<JSONObject> changeVersion;
 
-    public Notices(Ui ui, AddFlow add) {
+    public Notices(Ui ui, java.util.function.Consumer<JSONObject> changeVersion) {
         this.ui = ui;
-        this.add = add;
+        this.changeVersion = changeVersion;
     }
 
     // -----------------------------------------------------------------------------------------
@@ -93,7 +94,7 @@ public final class Notices {
             check = t.button("Check for updates");
             check.setOnClickListener(v -> ui.actions.checkUpdates(id, true));
             other = t.outlinedButton("Use another version");
-            other.setOnClickListener(v -> add.changeVersion(entry));
+            other.setOnClickListener(v -> changeVersion.accept(entry));
         }
         MaterialButton home = t.outlinedButton("Go to Home");
         home.setOnClickListener(v -> { ui.pages.remove(CANT_RUN + id); ui.actions.goHome(); });
@@ -167,7 +168,7 @@ public final class Notices {
         Tokens t = ui.tokens;
         LinearLayout content = ui.notice(t.circleIcon(R.drawable.ic_phone, t.warningContainer, t.onWarningContainer, 68), null,
             "Update Android System WebView", "Genesis shows websites through Android System WebView. The version on this phone"
-                + (version != null ? " (" + version + ")" : "") + " is too old to run applets safely. Update it from Google Play, then open Genesis again.");
+                + (version != null ? " (" + version + ")" : "") + " is too old to run applets safely. Update it from Google Play, then open Nirvana Settings again.");
         MaterialButton update = t.button("Open Google Play");
         update.setOnClickListener(v -> {
             try {

@@ -1,11 +1,12 @@
 {
   "manifest_version": 2,
   "name": "Genesis",
-  "version": "1.0",
+  "version": "1.2",
   "description": "Gives a Genesis page agent the bridge it has in WebView.",
   "browser_specific_settings": { "gecko": { "id": "gecko@genesis.nirvana.app" } },
+  "background": { "scripts": ["background.js"] },
   "content_scripts": [
     { "matches": ["http://*/*", "https://*/*"], "js": ["bridge.js"], "run_at": "document_start", "all_frames": false }
   ],
-  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"]
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons", "webRequest", "webRequestBlocking", "<all_urls>"]
 }

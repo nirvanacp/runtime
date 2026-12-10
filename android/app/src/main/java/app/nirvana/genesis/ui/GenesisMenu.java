@@ -16,7 +16,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
  * Copy link), Service connections when the applet declares any, and Applet info.
  */
 public final class GenesisMenu {
-    public enum Action { HOME, RELOAD, VIEW_WEBSITE, OPEN_IN_BROWSER, COPY_LINK, SERVICES, INFO }
+    public enum Action { HOME, RELOAD, VIEW_WEBSITE, OPEN_IN_BROWSER, COPY_LINK, SERVICES, INFO, REPORT }
 
     public interface Listener { void onMenuAction(Action action); }
 
@@ -37,7 +37,7 @@ public final class GenesisMenu {
         LinearLayout text = ui.column();
         String version = entry == null ? null : Ui.str(entry, "version");
         TextView title = t.text(name + (version != null ? "  " + version : ""), Tokens.Type.TITLE_MEDIUM, t.onChrome);
-        title.setAccessibilityHeading(true);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(title, true);
         text.addView(title);
         String host = url == null ? null : Uri.parse(url).getHost();
         if (host != null) {
@@ -58,7 +58,7 @@ public final class GenesisMenu {
         header.addView(t.text("GENESIS", Tokens.Type.SECTION, t.onChromeVariant));
         column.addView(header);
 
-        column.addView(row(ui, dialog, listener, R.drawable.ic_home, "Open Genesis", null, Action.HOME));
+        column.addView(row(ui, dialog, listener, R.drawable.ic_home, "Open Nirvana Settings", null, Action.HOME));
         column.addView(row(ui, dialog, listener, R.drawable.ic_reload, "Reload " + name, null, Action.RELOAD));
         if (websiteRevealed) {
             column.addView(row(ui, dialog, listener, R.drawable.ic_open_in_browser, "Open in browser", null, Action.OPEN_IN_BROWSER));
@@ -74,6 +74,7 @@ public final class GenesisMenu {
             column.addView(row(ui, dialog, listener, R.drawable.ic_services, "Service connections", null, Action.SERVICES));
         }
         column.addView(row(ui, dialog, listener, R.drawable.ic_info, "Applet info", "Version, sites, data and removal", Action.INFO));
+        column.addView(row(ui, dialog, listener, R.drawable.ns_bug, "Report a problem", "Draft an issue for this applet's repository", Action.REPORT));
         View bottom = new View(ui.activity);
         column.addView(bottom, new LinearLayout.LayoutParams(1, t.dp(12)));
 

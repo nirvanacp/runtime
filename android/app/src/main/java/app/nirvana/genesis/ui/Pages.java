@@ -8,8 +8,8 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * The stack of full-screen management pages over the launcher and the applet. Only the top page
- * is shown. A live page is rebuilt when the host sends new launcher data, so it stays current.
+ * The stack of full-screen pages over Nirvana Settings and the applet: the notices, service
+ * connections and "Create a new applet". Only the top page is shown. A live page is rebuilt when the host sends new launcher data, so it stays current.
  */
 public final class Pages {
     private static final class Entry {
@@ -52,13 +52,6 @@ public final class Pages {
         show();
     }
 
-    public void pop() {
-        if (stack.isEmpty()) return;
-        Entry top = stack.remove(stack.size() - 1);
-        root.removeView(top.view);
-        show();
-    }
-
     public void remove(String tag) {
         int index = index(tag);
         if (index < 0) return;
@@ -67,22 +60,14 @@ public final class Pages {
         show();
     }
 
-    /** Removes every page whose tag starts with `prefix`. */
-    public void removePrefix(String prefix) {
-        for (int i = stack.size() - 1; i >= 0; i--) {
-            if (stack.get(i).tag.startsWith(prefix)) {
-                root.removeView(stack.get(i).view);
-                stack.remove(i);
-            }
-        }
-        show();
-    }
-
     public String top() { return stack.isEmpty() ? null : stack.get(stack.size() - 1).tag; }
 
-    public boolean has(String tag) { return index(tag) >= 0; }
-
-    public boolean isEmpty() { return stack.isEmpty(); }
+    private void pop() {
+        if (stack.isEmpty()) return;
+        Entry top = stack.remove(stack.size() - 1);
+        root.removeView(top.view);
+        show();
+    }
 
     /** System Back: runs the top page's back action. Returns false when no page is open. */
     public boolean back() {

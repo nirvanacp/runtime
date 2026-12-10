@@ -1,6 +1,12 @@
 //! How much of each covered context's website runs. A context rests (hidden and paused) unless
 //! something needs its page: a load, a page call, a dialog, a grant, the user looking at it, or
-//! a hold the applet asked for. The shell applies the level; this module chooses it.
+//! a hold the applet asked for. Once its document sent its first data to an open watch, the load
+//! is over: the page drops at once, to running while a watch is open in it and to resting when
+//! none is. The shell applies the level; this module chooses it.
+//!
+//! A lazy context starts on its first use, and a started lazy context that nothing used for
+//! `LAZY_RELEASE_MS` is released: its view goes as a discarded one does, and its next use
+//! restores it.
 use crate::{
     contexts::{ContextView, EagerReason, EagerTurn, Session, TurnValue},
     debug_log,
@@ -31,13 +37,16 @@ pub const EAGER_CAP_MS: u64 = 30_000;
 /// enough for the pressure of the trim to pass, and shorter than a first page takes to show its
 /// rows, so a trim at launch does not leave the other contexts unstarted.
 pub const EAGER_TRIM_PAUSE_MS: u64 = 10_000;
+/// A started lazy context that nothing used for this long is released.
+pub const LAZY_RELEASE_MS: u64 = 60_000;
 
 /// The tail a context gets once what keeps it busy now ends, or None when nothing does.
 fn busy_tail(session: &Session, id: &str, context: &ContextView, now: u64) -> Option<u64> {
     if context.navigating_since.is_some() || now < context.loading_until_ms {
         return Some(LOAD_TAIL_MS);
     }
-    let called = session.calls.values().any(|c| c.context_id == id);
+    // Once the page has data, the host's own watch calls need it running, not awake.
+    let called = session.calls.values().any(|c| c.context_id == id && !(context.has_data && c.watch.is_some()));
     let busy = called || session.dialogs.contains_key(id) || session.revealed.as_deref() == Some(id);
     busy.then_some(CALL_TAIL_MS)
 }
@@ -55,8 +64,9 @@ fn next_start(session: &Session) -> Option<(u64, EagerReason)> {
     }
 }
 
-/// The highest level anything asks of the context. A suspended applet's contexts all rest.
-fn wanted_level(context: &ContextView, suspended: bool, busy: bool, now: u64) -> ActivityLevel {
+/// The highest level anything asks of the context. A suspended applet's contexts all rest. A page
+/// with data runs while a watch is open in it (`watched`), so its watches stay current.
+fn wanted_level(context: &ContextView, suspended: bool, busy: bool, watched: bool, now: u64) -> ActivityLevel {
     if suspended {
         return ActivityLevel::Resting;
     }
@@ -66,6 +76,7 @@ fn wanted_level(context: &ContextView, suspended: bool, busy: bool, now: u64) ->
     match context.hold {
         Some((ActivityLevel::Awake, until)) if now < until => ActivityLevel::Awake,
         Some(_) => ActivityLevel::Running,
+        None if watched && context.has_data => ActivityLevel::Running,
         None => ActivityLevel::Resting,
     }
 }
@@ -96,6 +107,8 @@ impl Host {
         if self.activity_off {
             return; // Every view stays as the shell created it: awake.
         }
+        self.release_unused(now);
+        let release = self.limits.discard;
         let (mut raised, mut lowered) = (Vec::new(), Vec::new());
         let mut woken = Vec::new();
         let mut next_drop: Option<u64> = None;
@@ -104,8 +117,21 @@ impl Host {
             let ids: Vec<String> = session.contexts.keys().cloned().collect();
             for id in ids {
                 let busy = session.contexts.get(&id).and_then(|c| busy_tail(session, &id, c, now));
+                // A watch call keeps a page with data from being released, though not busy: it counts
+                // as use, so a lazy context is released `LAZY_RELEASE_MS` after its last call ended.
+                let in_call = session.calls.values().any(|call| call.context_id == id);
+                let watched = session.subscriptions.keys().any(|(c, _)| *c == id);
+                let shown = session.active.as_deref() == Some(id.as_str());
+                let releasable = release && session.discard;
                 let Some(context) = session.contexts.get_mut(&id) else { continue };
                 let Some(current) = context.level else { continue };
+                if busy.is_some() || in_call || shown || context.hold.is_some() || now < context.awake_until_ms {
+                    context.used_ms = now;
+                }
+                if releasable && context.lazy {
+                    let at = context.used_ms + LAZY_RELEASE_MS;
+                    next_drop = [next_drop, Some(at.max(now + 1))].into_iter().flatten().min();
+                }
                 match busy {
                     Some(tail) => context.busy_tail_ms = tail,
                     None => {
@@ -115,7 +141,7 @@ impl Host {
                         }
                     }
                 }
-                let wanted = wanted_level(context, suspended, busy.is_some(), now);
+                let wanted = wanted_level(context, suspended, busy.is_some(), watched, now);
                 let moving = context.navigating_since.is_some() || now < context.loading_until_ms;
                 if wanted != current {
                     context.level = Some(wanted);
@@ -194,6 +220,8 @@ impl Host {
         // A new view starts awake in the shell, and stays so while its first page loads.
         context.level = Some(ActivityLevel::Awake);
         context.loading_until_ms = now + ready_ms;
+        context.has_data = false;
+        context.used_ms = now;
         let url = context.url.clone();
         let script = session.page_script.clone();
         // The waiting contexts start one at a time, each once the page before has had its turn
@@ -361,6 +389,48 @@ impl Host {
         }
         self.out.push(ShellCommand::DiscardView { view });
         self.foreground_event(applet_id, "context.discarded", json!({ "id": id }));
+    }
+
+    /// The context's current document sent its first data to an open watch (`watch_emitted`): what
+    /// the page loaded for is there, so the awake time of its load ends now. It drops to running
+    /// while a watch is open in it, or rests, unless a call, a dialog, a hold or the reveal needs
+    /// more. A call, such as loading more or acting on the website, raises it again for the call.
+    pub fn first_data(&mut self, applet_id: &str, context_id: &str, now: u64) {
+        let Some(context) = self.context_mut(applet_id, context_id) else { return };
+        // A message of the document being left says nothing about the one that started.
+        if context.has_data || context.navigating_since.is_some() {
+            return;
+        }
+        context.has_data = true;
+        context.loading_until_ms = 0;
+        context.busy_tail_ms = 0;
+        // Only the tails end; a longer awake time, such as a grant's, stays.
+        if context.awake_until_ms <= now + LOAD_TAIL_MS.max(CALL_TAIL_MS) {
+            context.awake_until_ms = context.awake_until_ms.min(now);
+        }
+        if debug_log::on(applet_id) {
+            debug_log::host(applet_id, "context.data", json!({ "id": context_id }));
+        }
+    }
+
+    /// Releases every started lazy context that nothing used for `LAZY_RELEASE_MS`, of each live
+    /// applet whose foreground follows `context.discarded`: its view goes as a discarded one does,
+    /// keeping its URL, history, subscriptions and the store's values, and its next use restores it.
+    fn release_unused(&mut self, now: u64) {
+        if !self.limits.discard {
+            return;
+        }
+        let mut unused = Vec::new();
+        for session in self.contexts.sessions.values().filter(|s| s.discard) {
+            let ids = session.contexts.iter().filter(|(id, c)| c.lazy && now >= c.used_ms + LAZY_RELEASE_MS && discardable(session, id, c, now));
+            unused.extend(ids.map(|(id, _)| (session.applet_id.clone(), id.clone())));
+        }
+        for (applet_id, id) in unused {
+            if debug_log::on(&applet_id) {
+                debug_log::host(&applet_id, "context.release", json!({ "id": id }));
+            }
+            self.discard_context(&applet_id, &id);
+        }
     }
 
     /// Whether the context's view was discarded and not restored yet.

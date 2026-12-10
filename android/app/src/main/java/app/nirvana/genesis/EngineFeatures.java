@@ -13,6 +13,11 @@ import android.net.Uri;
  * | Client certificates | yes | yes (`onRequestCertificate`) | no alert needed |
  * | Sign-in import | yes | no: no cookie writes | a development cookie import |
  * | Separate sign-in | only with WebView multi-profile | yes | Applet info row |
+ * | Network tap (`netTap`) | yes: the document-start script `genesis-webview/net.js` | yes: the extension's `bridge.js` | never lacking |
+ * | Resource blocking (`netBlock`) | yes: `shouldInterceptRequest` and the image switch | yes: `webRequest` in `background.js` | never lacking |
+ *
+ * Both engines give a context's page agent `window.__genesisNet` with the same contract (`tap`,
+ * `block`); the page agent reads it there, so an applet never has to guess its engine.
  *
  * Not detectable, so not listed: full screen from a context page (GeckoView lets only the active
  * session go full screen; the page gets no error), protected media (both answer key-system
@@ -46,6 +51,12 @@ final class EngineFeatures {
             return this == SEPARATE_SIGN_IN ? WebViewSites.profilesSupported() : webView;
         }
     }
+
+    /** Whether the engine's website contexts copy their own fetch and XMLHttpRequest responses to the page agent. */
+    static boolean netTap(String engine) { return true; }
+
+    /** Whether the engine's hidden website contexts can block resource types and URL patterns for the page agent. */
+    static boolean netBlock(String engine) { return true; }
 
     /** The engine that has a feature the given engine lacks, or null when it isn't lacking or neither has it. */
     static String switchTarget(Feature feature, String engine) {

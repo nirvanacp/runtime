@@ -1,8 +1,8 @@
 # Builds, checks and signs the Genesis app. A push to main, or a manual run on main, releases
 # versionName unless this repository already has the tag v<versionName>: it publishes the release
 # APK, the Android App Bundle, the developer APK, the native debug symbols, their checksums and the
-# build provenance attestation bundle as a GitHub release of the public repository
-# nirvanacp/genesis, then tags the commit v<versionName> here. The attestations are made here.
+# build provenance attestation bundle as a GitHub release of this repository, tagged
+# v<versionName> on the released commit.
 # A manual run from another branch is a dry run: it signs with a key generated in the job and
 # uploads the files as a workflow artifact only.
 #
@@ -23,10 +23,6 @@ permissions:
 concurrency:
   group: app-release-${{ github.ref }}
   cancel-in-progress: false
-
-env:
-  # The public repository that holds the releases. GENESIS_RELEASES_TOKEN may write its contents.
-  RELEASES_REPOSITORY: nirvanacp/genesis
 
 jobs:
   plan:
@@ -236,14 +232,6 @@ jobs:
       VERSION: ${{ needs.build.outputs.version }}
     # Runs no code from the repository: it publishes the files the build job made.
     steps:
-      - name: Require the releases token
-        env:
-          GH_TOKEN: ${{ secrets.GENESIS_RELEASES_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::Add the secret GENESIS_RELEASES_TOKEN, a token that may write the contents of $RELEASES_REPOSITORY."
-            exit 1
-          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: genesis-${{ needs.build.outputs.version }}
@@ -264,32 +252,34 @@ jobs:
         env:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: cp "$BUNDLE" "out/genesis-$VERSION.sigstore.json"
-      # A draft left by a failed run is replaced; a published release is kept as it is.
+      # A draft left by a failed run is replaced; a published release is kept as it is. The draft
+      # targets the built commit, so publishing it creates the tag there and not on develop.
       - name: Create a draft release
         env:
-          GH_TOKEN: ${{ secrets.GENESIS_RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          draft="$(gh release view "$TAG" --repo "$RELEASES_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          draft="$(gh release view "$TAG" --repo "$REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)"
           if [ "$draft" = false ]; then
-            echo "$RELEASES_REPOSITORY already has the release $TAG."
+            echo "$REPOSITORY already has the release $TAG."
             exit 0
           fi
           if [ "$draft" = true ]; then
-            gh release delete "$TAG" --repo "$RELEASES_REPOSITORY" --yes --cleanup-tag
+            gh release delete "$TAG" --repo "$REPOSITORY" --yes --cleanup-tag
           fi
           prerelease=()
           case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
-          gh release create "$TAG" --repo "$RELEASES_REPOSITORY" --draft --title "Genesis $VERSION" \
+          gh release create "$TAG" --repo "$REPOSITORY" --draft --target "$GITHUB_SHA" --title "Genesis $VERSION" \
             --notes "Genesis $VERSION. genesis-$VERSION.apk is the app; genesis-$VERSION-developer.apk is the debuggable build for applet builders (app.nirvana.genesis.dev). Check a file with: gh attestation verify <file> --owner nirvanacp --bundle genesis-$VERSION.sigstore.json" \
             "${prerelease[@]}"
-          gh release upload "$TAG" --repo "$RELEASES_REPOSITORY" out/*
+          gh release upload "$TAG" --repo "$REPOSITORY" out/*
       # Published last, so immutable releases lock the assets only once they are all attached.
       - name: Publish the release
         env:
-          GH_TOKEN: ${{ secrets.GENESIS_RELEASES_TOKEN }}
-        run: gh release edit "$TAG" --repo "$RELEASES_REPOSITORY" --draft=false
-      # Tagged once the release is out, so a failed run leaves no tag and the next push retries.
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$TAG" --repo "$REPOSITORY" --draft=false
+      # Publishing the release made the tag on this commit; this makes it if it is missing. A failed
+      # run before this point leaves no tag, so the next push retries.
       - name: Tag the commit
         env:
           GH_TOKEN: ${{ github.token }}

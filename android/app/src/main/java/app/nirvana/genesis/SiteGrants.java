@@ -29,7 +29,7 @@ public final class SiteGrants {
     private String key(String origin, String permission) { return profile + "\n" + origin + "\n" + permission; }
 
     /** True when allowed, false when refused, null when the site never asked. */
-    Boolean get(String origin, String permission) {
+    public Boolean get(String origin, String permission) {
         String value = prefs.getString(key(origin, permission), null);
         return value == null ? null : ALLOW.equals(value);
     }

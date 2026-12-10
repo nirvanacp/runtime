@@ -65,7 +65,7 @@ If you want to build an app, you only need the Let packages and the Genesis deve
 
 ## Download
 
-Each release on the [Genesis releases page](https://github.com/nirvanacp/genesis/releases) holds:
+Each release on the [Genesis releases page](https://github.com/nirvanacp/runtime/releases) holds:
 
 | File | What it is |
 | --- | --- |
@@ -84,9 +84,9 @@ gh attestation verify genesis-<version>.apk --owner nirvanacp --bundle genesis-<
 adb -s <serial> install genesis-<version>.apk
 ```
 
-The attestation bundle on the release lets anyone with the GitHub CLI check that a file was built by the Genesis release workflow. The attestations are stored in the repository that builds the app, which is private, so `gh attestation verify genesis-<version>.apk --repo nirvanacp/runtime`, without `--bundle`, works only for members of the `nirvanacp` organization.
+The attestation bundle on the release lets anyone with the GitHub CLI check that a file was built by the Genesis release workflow. The attestations are also stored in this repository, so `gh attestation verify genesis-<version>.apk --repo nirvanacp/runtime` works without `--bundle`.
 
-A version with a `-`, such as `0.3.0-beta.1`, is published as a prerelease. Genesis runs on Android 8.0 (API 26) and later.
+A version with a `-`, such as `0.4.0-beta.1`, is published as a prerelease. Genesis runs on Android 8.0 (API 26) and later.
 
 ## Example applets
 
@@ -122,12 +122,12 @@ Genesis opens the applet's websites in up to three contexts, hidden while the ap
 
 ### Installing the APK
 
-Genesis needs Android 8.0 (API 26) or later. Pick the APK from the [Genesis releases page](https://github.com/nirvanacp/genesis/releases) by what you do:
+Genesis needs Android 8.0 (API 26) or later. Pick the APK from the [Genesis releases page](https://github.com/nirvanacp/runtime/releases) by what you do:
 
 | You want to | Install | Package |
 | --- | --- | --- |
-| Use applets, or test released applets as users get them | `genesis-0.3.1.apk` | `app.nirvana.genesis` |
-| Build applets and install your own builds over `adb` | `genesis-0.3.1-developer.apk` (Genesis Dev) | `app.nirvana.genesis.dev` |
+| Use applets, or test released applets as users get them | `genesis-0.4.0.apk` | `app.nirvana.genesis` |
+| Build applets and install your own builds over `adb` | `genesis-0.4.0-developer.apk` (Genesis Dev) | `app.nirvana.genesis.dev` |
 
 The two install side by side, each with its own applets and data. Install with `adb -s <serial> install <file>`, or open the APK on the phone and allow installs from that source.
 
@@ -200,7 +200,7 @@ A servelet whose `servelet.json` is not valid, whose interface version differs, 
 Applets are built with [Let](https://github.com/nirvanacp/let), in any directory; its [quick start](https://github.com/nirvanacp/let#quick-start) takes you from nothing to an applet on a device. You need Node 24.15.0 or later, a device or emulator with the Genesis developer build ([download](#download)) reachable over `adb`, and Go 1.24 or later if your app needs a servelet. You don't need this repository.
 
 ```sh
-npx @nirvanacp/applet-tools@0.3.1 create my-applet --origin https://example.com --name "Example"
+npx @nirvanacp/applet-tools@0.4.0 create my-applet --origin https://example.com --name "Example"
 cd my-applet
 npm install
 npm run check                              # manifest, compatibility, TypeScript and page module
@@ -278,7 +278,7 @@ Without all four, `release` is unsigned and `developer` is signed with the debug
 
 ### Releases
 
-A merge to `main` runs [app-release.yml](.github/workflows/app-release.yml), which releases `versionName` from `android/app/build.gradle.kts` unless this repository already has the tag `v<versionName>`. It checks this repository out to `runtime/` and Let, at the tag that this repository's `package.json` version names, to `let/` beside it, runs the checks, builds `assembleRelease`, `bundleRelease` and `assembleDeveloper`, signs them with the key in the repository's secrets, makes the build provenance attestations, and publishes the files listed under [download](#download) as a GitHub release of the public repository [nirvanacp/genesis](https://github.com/nirvanacp/genesis) with the secret `GENESIS_RELEASES_TOKEN`. It then tags the commit `v<versionName>` here. A merge that leaves `versionName` unchanged releases nothing. Running the workflow by hand on `main` releases the same way; from another branch it is a dry run: it signs with a throwaway key and keeps the files as a workflow artifact.
+A merge to `main` runs [app-release.yml](.github/workflows/app-release.yml), which releases `versionName` from `android/app/build.gradle.kts` unless this repository already has the tag `v<versionName>`. It checks this repository out to `runtime/` and Let, at the tag that this repository's `package.json` version names, to `let/` beside it, runs the checks, builds `assembleRelease`, `bundleRelease` and `assembleDeveloper`, signs them with the key in the repository's secrets, makes the build provenance attestations, and publishes the files listed under [download](#download) as a GitHub release of this repository, tagged `v<versionName>` on the released commit. A merge that leaves `versionName` unchanged releases nothing. Running the workflow by hand on `main` releases the same way; from another branch it is a dry run: it signs with a throwaway key and keeps the files as a workflow artifact.
 
 ### Applets in the app
 
@@ -328,7 +328,7 @@ Other device runtimes are meant to sit beside `android/`, sharing `crates/`.
 
 What works today, on Android emulators and a physical Samsung phone:
 
-- the runtime: manifest schema 6, bundle format 3, document protocol 2, page control API 1, with `@nirvanacp/sdk` and the tools at `0.3.1`;
+- the runtime: manifest schema 6, bundle format 3, document protocol 2, page control API 1, with `@nirvanacp/sdk` and the tools at `0.4.0`;
 - up to three website contexts per applet, on WebView or GeckoView;
 - applet storage, HTTPS services with pinned certificates, and servelets on the phone;
 - installing applets from GitHub releases or bundle files, with review and updates;

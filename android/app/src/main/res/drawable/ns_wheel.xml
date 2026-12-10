@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Nirvana wheel from the website (public/logos/nc-wheel.svg): eight spokes, stroke 2.6. Tinted at runtime. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="58dp"
+    android:height="58dp"
+    android:viewportWidth="58"
+    android:viewportHeight="58">
+    <group
+        android:translateX="29"
+        android:translateY="29">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FF000000"
+            android:strokeWidth="2.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M-20,0a20,20 0 1,0 40,0a20,20 0 1,0 -40,0zM-15.5,0a15.5,15.5 0 1,0 31,0a15.5,15.5 0 1,0 -31,0zM-4.5,0a4.5,4.5 0 1,0 9,0a4.5,4.5 0 1,0 -9,0zM4.5,0L15.5,0M3.18,3.18L10.96,10.96M0,4.5L0,15.5M-3.18,3.18L-10.96,10.96M-4.5,0L-15.5,0M-3.18,-3.18L-10.96,-10.96M0,-4.5L0,-15.5M3.18,-3.18L10.96,-10.96M21.9,0a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0zM14.72,17.32a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0zM-2.6,24.5a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0zM-19.92,17.32a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0zM-27.1,0a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0zM-19.92,-17.32a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0zM-2.6,-24.5a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0zM14.72,-17.32a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0z" />
+    </group>
+</vector>
