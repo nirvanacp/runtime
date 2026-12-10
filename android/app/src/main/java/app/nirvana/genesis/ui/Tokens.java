@@ -262,17 +262,18 @@ public final class Tokens {
         return chip;
     }
 
-    /** The Genesis mark: a rounded square with a "G"; light on the dark chrome, dark elsewhere. */
-    public TextView logo(int sizeDp, boolean onDarkChrome) {
-        TextView view = new TextView(context);
-        view.setText("G");
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeDp * 0.5f);
-        view.setTypeface(Typeface.DEFAULT_BOLD);
-        view.setGravity(Gravity.CENTER);
-        view.setIncludeFontPadding(false);
-        boolean light = onDarkChrome || dark;
-        view.setTextColor(light ? Color.parseColor("#16181d") : Color.WHITE);
-        view.setBackground(rounded(light ? Color.WHITE : Color.parseColor("#16181d"), sizeDp * 0.26f));
+    /**
+     * The Nirvana mark: the website's dharma wheel in white on a rounded Cardinal tile, the same
+     * mark as the launcher icon. It reads on the dark chrome and on light surfaces alike.
+     */
+    public ImageView logo(int sizeDp) {
+        ImageView view = new ImageView(context);
+        view.setImageResource(R.drawable.ic_nirvana_mark);
+        view.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int inset = Math.round(dp(sizeDp) * 0.14f);
+        view.setPadding(inset, inset, inset, inset);
+        view.setBackground(rounded(Color.parseColor("#5e1a14"), sizeDp * 0.26f));
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return view;
     }
@@ -370,7 +371,7 @@ public final class Tokens {
         row.setBackgroundColor(chrome);
         row.setMinimumHeight(dp(56));
         row.setPadding(dp(16), 0, dp(close == null ? 16 : 4), 0);
-        row.addView(logo(26, true), new LinearLayout.LayoutParams(dp(26), dp(26)));
+        row.addView(logo(26), new LinearLayout.LayoutParams(dp(26), dp(26)));
         TextView text = text(title, Type.TITLE_MEDIUM, onChrome);
         androidx.core.view.ViewCompat.setAccessibilityHeading(text, true);
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, -2, 1);
