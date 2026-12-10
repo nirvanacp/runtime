@@ -273,10 +273,14 @@ public final class AddScreens {
         }
 
         if (!flow.busy) {
-            page.add(Kit.section(context, "From a file"));
-            page.card().add(new Kit.Row(context).tile(R.drawable.ns_file, Brand.TILE_APPLETS).title("Add from file")
+            page.add(Kit.section(context, "Other ways"));
+            Kit.Card other = page.card();
+            other.add(new Kit.Row(context).tile(R.drawable.ns_file, Brand.TILE_APPLETS).title("Add from file")
                 .subtitle("Pick an applet bundle (.bundle.json) someone shared with you.").subtitleLines(3).chevron()
                 .click(ctx.actions::pickFile).build());
+            other.add(new Kit.Row(context).tile(R.drawable.ns_branch, Brand.TILE_FACTORY).title("From your repositories")
+                .subtitle("Opens Factory").chevron()
+                .click(() -> ctx.open(Nav.Tab.FACTORY, Route.of(Route.Name.Factory))).build());
 
             Map<String, String> before = new LinkedHashMap<>();
             for (JSONObject entry : ctx.ui().entries()) {

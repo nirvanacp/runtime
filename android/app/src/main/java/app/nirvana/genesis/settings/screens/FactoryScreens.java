@@ -299,8 +299,8 @@ public final class FactoryScreens {
         if (!meta.isEmpty()) names.addView(Brand.text(ctx.context, meta, Brand.Style.SUBTITLE, Brand.MUTED));
         head.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         page.inset(head, 8);
-        page.inset(Controls.block(ctx.context, Controls.secondary(ctx.context, "Open on GitHub", R.drawable.ns_external,
-            () -> openGitHub(ctx, shown.url())), 0), 16);
+        page.inset(Controls.secondary(ctx.context, "Open on GitHub", R.drawable.ns_external,
+            () -> openGitHub(ctx, shown.url())), 16);
 
         if (!repo.installedApplets.isEmpty()) {
             page.add(Kit.section(ctx.context, "Applets in this repository"));
@@ -309,7 +309,7 @@ public final class FactoryScreens {
                 Applet applet = ctx.data.applet(id);
                 if (applet == null) continue;
                 Kit.Row row = new Kit.Row(ctx.context).applet(applet.name, applet.accent, applet.icon, Brand.TILE_ROW).title(applet.name)
-                    .subtitle(applet.id + " · Installed " + applet.version).subtitleMono().chevron()
+                    .subtitle(applet.id + (applet.version == null ? "" : " · Installed " + applet.version)).subtitleMono().chevron()
                     .click(() -> ctx.open(Nav.Tab.APPLETS, Route.of(Route.Name.AppletDetail).applet(applet.id)));
                 if (AppletsScreens.offered(applet) != null) row.pill("Update", Status.Tone.BLUE);
                 applets.add(row.build());
@@ -346,7 +346,7 @@ public final class FactoryScreens {
             for (Pull pull : pulls) card.add(pullRow(ctx, pull, false));
             if (pulls.isEmpty()) card.add(new Kit.Row(ctx.context).title("No open pull requests").build());
             card.add(Kit.action(ctx.context, "All on GitHub", false, null, () -> openGitHub(ctx, repo.url() + "/pulls")));
-            column.addView(card);
+            column.addView(card, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
             return column;
         }
         if (tab == 2) {
@@ -355,7 +355,7 @@ public final class FactoryScreens {
             for (Issue issue : issues) card.add(issueRow(ctx, issue, false));
             if (issues.isEmpty()) card.add(new Kit.Row(ctx.context).title("No open issues").build());
             card.add(Kit.action(ctx.context, "All on GitHub", false, null, () -> openGitHub(ctx, repo.url() + "/issues")));
-            column.addView(card);
+            column.addView(card, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
             return column;
         }
         if (tab == 3) {
@@ -363,7 +363,7 @@ public final class FactoryScreens {
             Kit.Card card = new Kit.Card(ctx.context);
             for (Release release : repo.releases) card.add(releaseRow(ctx, release));
             if (repo.releases.isEmpty()) card.add(new Kit.Row(ctx.context).title("No releases yet").build());
-            column.addView(card);
+            column.addView(card, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
             return column;
         }
         if (!repo.serveletRefs.isEmpty()) {
@@ -373,7 +373,7 @@ public final class FactoryScreens {
                 card.add(new Kit.Row(ctx.context).tile(R.drawable.ns_server, Brand.TILE_SERVELETS).title(ref[0])
                     .subtitle(ref[1]).subtitleLines(2).pill("External ref", Status.Tone.GRAY).build());
             }
-            column.addView(card);
+            column.addView(card, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
         }
         column.addView(Kit.sectionPreview(ctx.context, "Branches"));
         Kit.Card branches = new Kit.Card(ctx.context);
@@ -385,18 +385,18 @@ public final class FactoryScreens {
         }
         branches.add(new Kit.Row(ctx.context).tile(R.drawable.ns_phone, Brand.TILE_STORAGE).title("Try this branch on your phone")
             .subtitle(Copy.AFTER_SIGN_IN).enabled(false, Copy.AFTER_SIGN_IN).build());
-        column.addView(branches);
+        column.addView(branches, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
         if (!repo.releases.isEmpty()) {
             column.addView(Kit.sectionPreview(ctx.context, "Latest release"));
             Kit.Card card = new Kit.Card(ctx.context);
             card.add(releaseRow(ctx, repo.releases.get(0)));
-            column.addView(card);
+            column.addView(card, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
         }
         if (!repo.checks.isEmpty()) {
             column.addView(Kit.sectionPreview(ctx.context, "CI"));
             Kit.Card card = new Kit.Card(ctx.context);
             for (CheckRun check : repo.checks) card.add(checkRow(ctx, check));
-            column.addView(card);
+            column.addView(card, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
         }
         return column;
     }
@@ -480,7 +480,7 @@ public final class FactoryScreens {
                 card.add(pullRow(ctx, pull, route.repo == null));
             }
             if (card.getChildCount() == 0) card.add(new Kit.Row(ctx.context).title("Nothing here").subtitle("No pull request matches").build());
-            list.addView(card);
+            list.addView(card, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
             list.addView(Kit.previewFooter(ctx.context));
         };
         render[0].run();
@@ -518,7 +518,7 @@ public final class FactoryScreens {
                 card.add(issueRow(ctx, issue, route.repo == null));
             }
             if (card.getChildCount() == 0) card.add(new Kit.Row(ctx.context).title("Nothing here").subtitle("No issue matches").build());
-            list.addView(card);
+            list.addView(card, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
             list.addView(Kit.previewFooter(ctx.context));
         };
         render[0].run();

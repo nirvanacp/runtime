@@ -409,17 +409,22 @@ public final class Controls {
         chip.setBackground(Brand.pressable(context, inset, 999));
         chip.setPadding(Brand.dp(context, spec.tile != null ? 8 : 14), 0, Brand.dp(context, 14), 0);
         if (spec.tile != null) {
-            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(Brand.dp(context, 20), Brand.dp(context, 20));
+            // A view that sized itself (a status dot) keeps its size; a mini tile gets 20 dp.
+            android.view.ViewGroup.LayoutParams own = spec.tile.getLayoutParams();
+            int width = own != null && own.width > 0 ? own.width : Brand.dp(context, 20);
+            int height = own != null && own.height > 0 ? own.height : Brand.dp(context, 20);
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(width, height);
             layout.setMarginEnd(Brand.dp(context, 6));
             spec.tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             chip.addView(spec.tile, layout);
         }
         chip.addView(Brand.text(context, spec.label, Brand.Style.BUTTON_SMALL, ink));
         if (spec.count > 0) {
-            TextView count = Status.badge(context, spec.count);
+            // A plain count, as in "All 6": a red badge here would read as an alert.
+            TextView count = Brand.text(context, String.valueOf(spec.count), Brand.Style.BUTTON_SMALL, selected ? 0xCCFFFFFF : Brand.MUTED);
             count.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-2, -2);
-            layout.setMarginStart(Brand.dp(context, 6));
+            layout.setMarginStart(Brand.dp(context, 5));
             chip.addView(count, layout);
         }
         if (spec.dropdown) {

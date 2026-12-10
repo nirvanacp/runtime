@@ -6,6 +6,7 @@ import android.widget.LinearLayout;
 import app.nirvana.genesis.R;
 import app.nirvana.genesis.settings.Brand;
 import app.nirvana.genesis.settings.Controls;
+import app.nirvana.genesis.settings.data.Copy;
 import app.nirvana.genesis.settings.Kit;
 import app.nirvana.genesis.settings.Nav;
 import app.nirvana.genesis.settings.Route;
@@ -52,6 +53,29 @@ public final class SearchScreen {
         new Entry("About", "You", "about version licenses genesis nirvana", R.drawable.ns_info, Brand.TILE_ABOUT, Nav.Tab.YOU, Route.Name.About),
     };
 
+    /** A page of every installed applet, found as "Hacker News › Storage". */
+    private static final class AppletEntry {
+        final String title, words;
+        final int icon, tile;
+        final Route.Name name;
+        final String filter;
+
+        AppletEntry(String title, String words, int icon, int tile, Route.Name name, String filter) {
+            this.title = title; this.words = words; this.icon = icon; this.tile = tile; this.name = name; this.filter = filter;
+        }
+    }
+
+    private static final AppletEntry[] APPLET_PAGES = {
+        new AppletEntry("Runtime", "runtime contexts reload restart stop running", R.drawable.ns_cpu, Brand.TILE_RUNTIME, Route.Name.AppletRuntime, null),
+        new AppletEntry("Websites & sign-in", "websites sites sign in signin cookies engine webview gecko profile",
+            R.drawable.ns_globe, Brand.TILE_SITES, Route.Name.AppletSites, null),
+        new AppletEntry("Storage", "storage space size documents records cache", R.drawable.ns_drive, Brand.TILE_STORAGE, Route.Name.AppletStorage, null),
+        new AppletEntry("Version & channel", "version channel release pre-release prerelease rollback provenance",
+            R.drawable.ns_tag, Brand.TILE_UPDATES, Route.Name.AppletVersion, null),
+        new AppletEntry("Clear data", "clear erase reset data", R.drawable.ns_database, Brand.TILE_STORAGE, Route.Name.Uninstall, AppletPage.CLEAR),
+        new AppletEntry("Uninstall", "uninstall remove delete", R.drawable.ns_trash, Brand.TILE_STORAGE, Route.Name.Uninstall, null),
+    };
+
     public static View search(Screen ctx, Route route) {
         ctx.title("Search");
         LinearLayout results = Kit.vertical(ctx.context);
@@ -76,13 +100,19 @@ public final class SearchScreen {
             return;
         }
         int found = 0;
+        android.widget.TextView count = Brand.text(ctx.context, "", Brand.Style.SUBTITLE, Brand.MUTED);
+        results.addView(count, Kit.margins(ctx.context, 20, 4, 0));
 
         Kit.Card applets = null;
         for (Applet applet : ctx.data.applets()) {
-            if (!applet.name.toLowerCase(Locale.ROOT).contains(query) && !applet.id.toLowerCase(Locale.ROOT).contains(query)) continue;
+            String site = null;
+            for (String origin : applet.origins) {
+                if (Copy.host(origin).toLowerCase(Locale.ROOT).contains(query)) { site = Copy.host(origin); break; }
+            }
+            if (site == null && !applet.name.toLowerCase(Locale.ROOT).contains(query) && !applet.id.toLowerCase(Locale.ROOT).contains(query)) continue;
             if (applets == null) applets = group(ctx, results, "Applets", false);
             applets.add(new Kit.Row(ctx.context).applet(applet.name, applet.accent, applet.icon, 40).title(applet.name)
-                .subtitle("Applets › " + applet.name).chevron()
+                .subtitle(site != null ? site : applet.id + (applet.version == null ? "" : " · " + applet.version)).chevron()
                 .click(() -> ctx.push(Route.of(Route.Name.AppletDetail).applet(applet.id))).build());
             found++;
         }
@@ -97,6 +127,18 @@ public final class SearchScreen {
                     else ctx.open(entry.tab, Route.of(entry.name));
                 }).build());
             found++;
+        }
+        for (Applet applet : ctx.data.applets()) {
+            for (AppletEntry entry : APPLET_PAGES) {
+                if (entry.name == Route.Name.AppletSites && applet.origins.isEmpty()) continue;
+                if (!entry.title.toLowerCase(Locale.ROOT).contains(query) && !entry.words.contains(query)) continue;
+                if (settings == null) settings = group(ctx, results, "Settings", false);
+                Route target = Route.of(entry.name).applet(applet.id);
+                Route open = entry.filter == null ? target : target.filter(entry.filter);
+                settings.add(new Kit.Row(ctx.context).tile(entry.icon, entry.tile).title(entry.title).subtitle(applet.name + " › " + entry.title)
+                    .chevron().click(() -> ctx.push(open)).build());
+                found++;
+            }
         }
 
         Kit.Card servelets = null;
@@ -126,7 +168,9 @@ public final class SearchScreen {
         }
         if (previewRepos) results.addView(Kit.previewFooter(ctx.context));
 
+        count.setText(found == 1 ? "1 result" : found + " results");
         if (found == 0) {
+            results.removeView(count);
             results.addView(Kit.empty(ctx.context, R.drawable.ns_search, "No results",
                 "Nothing matches “" + raw.trim() + "”.", null, null), Kit.margins(ctx.context, 16, 24, 0));
         }

@@ -2062,6 +2062,8 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     @Override public boolean inAppDrawer(String appletId) { return GenesisApp.runtime(activity).drawer.has(appletId); }
 
+    @Override public boolean pinnedToHome(String appletId) { return Shortcuts.pinned(activity, appletId); }
+
     @Override public void openConnections(String appletId) { connections.open(appletId); }
 
     @Override public void openSite(String appletId, String url) { openUrl(url, appletId, false); }

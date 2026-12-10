@@ -47,6 +47,18 @@ final class Shortcuts {
         return shortcutId != null && shortcutId.startsWith(PREFIX) && shortcutId.length() > PREFIX.length() ? shortcutId.substring(PREFIX.length()) : null;
     }
 
+    /** Whether the launcher holds a pinned shortcut of the applet. */
+    static boolean pinned(Context context, String appletId) {
+        try {
+            for (ShortcutInfoCompat info : ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)) {
+                if ((PREFIX + appletId).equals(info.getId())) return true;
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "pinned shortcuts unavailable", e);
+        }
+        return false;
+    }
+
     private static ShortcutInfoCompat.Builder shortcut(Context context, String appletId, String name, String accent, String icon) {
         Intent intent = new Intent(context, AppletEntryActivity.class).setAction(Router.OPEN_APPLET)
             .setData(Router.appletIntent(context, appletId).getData());

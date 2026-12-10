@@ -9,6 +9,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import app.nirvana.genesis.R;
 import app.nirvana.genesis.SiteData;
+import app.nirvana.genesis.SiteGrants;
 import app.nirvana.genesis.settings.Brand;
 import app.nirvana.genesis.settings.Controls;
 import app.nirvana.genesis.settings.Kit;
@@ -259,7 +260,7 @@ public final class YouScreens {
 
         page.column.addView(Kit.space(ctx.context, 12));
         page.card().padded(Visuals.numberedSteps(ctx.context, Arrays.<CharSequence>asList(
-            Kit.mono(ctx.context, url.replace("https://", "")), "Paste the code", "Approve Nirvana Settings")));
+            android.text.TextUtils.concat("Open ", Kit.mono(ctx.context, url.replace("https://", ""))), "Paste the code", "Approve Nirvana Settings")));
 
         long expires = System.currentTimeMillis() + 15 * 60_000L;
         LinearLayout waiting = Kit.spinnerLine(ctx.context, countdown(expires));
@@ -373,8 +374,13 @@ public final class YouScreens {
             background.add(new Kit.Row(ctx.context).title("Keep applets in memory").value("30 seconds").enabled(false, Copy.COMING_LATER).build());
             background.add(Controls.switchRow(ctx.context, R.drawable.ns_clock, Brand.TILE_RUNTIME, "Restore last screen after restart", null,
                 true, Copy.COMING_LATER, null));
-            background.add(Controls.switchRow(ctx.context, R.drawable.ns_lock, Brand.TILE_SITES, "Verified builds only",
+            background.add(new Kit.Row(ctx.context).title("Servelet instances kept").value("3").enabled(false, Copy.COMING_LATER).build());
+            page.add(Kit.sectionPreview(ctx.context, "Security"));
+            Kit.Card security = page.card();
+            security.add(Controls.switchRow(ctx.context, R.drawable.ns_lock, Brand.TILE_SITES, "Verified builds only",
                 "Release installs must match their build provenance", true, Copy.COMING_LATER, null));
+            security.add(Controls.switchRow(ctx.context, R.drawable.ns_shield, Brand.TILE_SITES, "Separate website sign-in for third-party applets",
+                "Applets from other publishers never share your site cookies", true, Copy.COMING_LATER, null));
             page.add(Kit.previewFooter(ctx.context));
         }
         page.column.addView(Kit.space(ctx.context, 24));
@@ -487,6 +493,7 @@ public final class YouScreens {
             }
             if (holding) signed.add(group);
         }
+        byPermission(ctx, page, groups);
         if (!signed.isEmpty()) {
             List<String> origins = new ArrayList<>();
             List<String> users = new ArrayList<>();
@@ -504,6 +511,31 @@ public final class YouScreens {
         if (!notificationsFirst) notifications(ctx, page, only);
         page.column.addView(Kit.space(ctx.context, 24));
         return page.root;
+    }
+
+    /** The applets whose websites were allowed camera, microphone or location, from the recorded answers. */
+    private static void byPermission(Screen ctx, Kit.Page page, List<Group> groups) {
+        String[] permissions = { SiteGrants.CAMERA, SiteGrants.MICROPHONE, SiteGrants.LOCATION };
+        String[] titles = { "Camera", "Microphone", "Location" };
+        int[] icons = { R.drawable.ns_camera, R.drawable.ns_mic, R.drawable.ns_location };
+        boolean any = false;
+        for (Group group : groups) any |= !group.origins.isEmpty();
+        if (!any) return;
+        page.add(Kit.section(ctx.context, "By permission"));
+        Kit.Card card = page.card();
+        for (int i = 0; i < permissions.length; i++) {
+            List<String> names = new ArrayList<>();
+            for (Group group : groups) {
+                for (Map.Entry<String, List<String>> site : group.origins.entrySet()) {
+                    if (!Boolean.TRUE.equals(group.site.grants().get(site.getKey(), permissions[i]))) continue;
+                    for (String name : site.getValue()) if (!names.contains(name)) names.add(name);
+                }
+            }
+            card.add(new Kit.Row(ctx.context).tile(icons[i], Brand.TILE_RUNTIME).title(titles[i])
+                .subtitle(names.isEmpty() ? null : Copy.and(names))
+                .value(names.isEmpty() ? "None" : Copy.count(names.size(), "applet", "applets")).build());
+        }
+        page.add(Kit.footer(ctx.context, "A website asks the first time it needs one of these."));
     }
 
     private static String letter(String host) {
@@ -604,8 +636,20 @@ public final class YouScreens {
             if (drawer) row.pill("Drawer", Status.Tone.GREEN);
             card.add(row.build());
         }
-        page.add(Kit.footer(ctx.context, "Your launcher asks to confirm each new shortcut. Removing a shortcut never uninstalls the applet. "
-            + "Only applets bundled with Genesis get their own app drawer icon."));
+        page.add(Kit.footer(ctx.context, "Only applets bundled with Genesis get their own app drawer icon."));
+
+        page.add(Kit.section(ctx.context, "Pinned to home screen"));
+        Kit.Card pinned = page.card();
+        boolean anyPinned = false;
+        for (Applet applet : applets) {
+            if (!ctx.actions.pinnedToHome(applet.id)) continue;
+            anyPinned = true;
+            pinned.add(new Kit.Row(ctx.context).applet(applet.name, applet.accent, applet.icon, 36).title(applet.name)
+                .subtitle("Shortcut on the Android home screen").build());
+        }
+        if (!anyPinned) pinned.add(new Kit.Row(ctx.context).tile(R.drawable.ns_home_screen, Brand.TILE_APPLETS).title("No shortcuts yet")
+            .subtitle("Tap an applet above to add one").build());
+        page.add(Kit.footer(ctx.context, "Your launcher asks to confirm each new shortcut. Removing a shortcut never uninstalls the applet."));
         if (ctx.previews.on()) {
             page.add(Kit.sectionPreview(ctx.context, "Behaviour"));
             Kit.Card behaviour = page.card();
@@ -613,6 +657,8 @@ public final class YouScreens {
                 "Skip the list and reopen the last applet", false, Copy.COMING_LATER, null));
             behaviour.add(Controls.switchRow(ctx.context, R.drawable.ns_bell, Brand.TILE_UPDATES, "Show update badges on icons",
                 "A dot on applets with a new version", true, Copy.COMING_LATER, null));
+            behaviour.add(Controls.switchRow(ctx.context, R.drawable.ns_branch, Brand.TILE_ASSISTANT, "Group dev builds separately",
+                "Dev builds appear in their own group", true, Copy.COMING_LATER, null));
             page.add(Kit.previewFooter(ctx.context));
         }
         page.column.addView(Kit.space(ctx.context, 24));
@@ -656,6 +702,16 @@ public final class YouScreens {
         if (count == 0) dev.add(new Kit.Row(ctx.context).tile(R.drawable.ns_code, Brand.TILE_DEVELOPER).title("No dev builds installed")
             .subtitle("Install one from your computer with let-applet").build());
         page.add(Kit.footer(ctx.context, "Only Genesis Dev (app.nirvana.genesis.dev) accepts development installs."));
+
+        page.add(Kit.section(ctx.context, "Connection"));
+        LinearLayout connection = Kit.vertical(ctx.context);
+        connection.addView(Brand.text(ctx.context, "Install a dev build from your computer", Brand.Style.BODY, Brand.INK));
+        LinearLayout.LayoutParams block = new LinearLayout.LayoutParams(-1, -2);
+        block.topMargin = Brand.dp(ctx.context, 10);
+        connection.addView(Visuals.codeBlock(ctx.context, "npx let-applet dev install . --device <serial> --application app.nirvana.genesis.dev",
+            "Command"), block);
+        page.card().padded(connection);
+        page.add(Kit.footer(ctx.context, "Run it in the applet's folder with USB debugging on. adb devices lists the serial."));
 
         if (ctx.previews.on()) {
             page.add(Kit.sectionPreview(ctx.context, "Tools"));
@@ -731,7 +787,7 @@ public final class YouScreens {
             Kit.Card card = page.card();
             for (Applet applet : bundled) {
                 card.add(new Kit.Row(ctx.context).applet(applet.name, applet.accent, applet.icon, 32).title(applet.name)
-                    .subtitle("Comes with Genesis · " + applet.version).chevron()
+                    .subtitle("Comes with Genesis" + (applet.version == null ? "" : " · " + applet.version)).chevron()
                     .click(() -> ctx.open(Nav.Tab.APPLETS, Route.of(Route.Name.AppletDetail).applet(applet.id))).build());
             }
         }

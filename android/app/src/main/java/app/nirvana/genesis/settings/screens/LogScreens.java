@@ -193,7 +193,7 @@ public final class LogScreens {
                     group = label;
                     list.addView(Kit.section(ctx.context, label));
                     card = new Kit.Card(ctx.context);
-                    list.addView(card);
+                    list.addView(card, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
                 }
                 String message = (selected == null && line.appletName != null ? line.appletName + " · " : "") + line.message;
                 card.add(Kit.logRow(ctx.context, dotColor(line), levelName(line.level), seconds(line.time), line.type, message,
@@ -385,13 +385,13 @@ public final class LogScreens {
                         () -> ctx.push(Route.of(Route.Name.LogDetail).applet(other.appletId).logLine(other.json))));
                 }
                 if (around.getChildCount() == 0) related.addView(Kit.footer(ctx.context, "Nothing else happened within 30 seconds."));
-                else related.addView(around);
+                else related.addView(around, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
             });
         }
 
         String entry = route.logLine;
-        page.inset(Controls.block(ctx.context, Controls.primary(ctx.context, "Report this to the developer", R.drawable.ns_bug,
-            () -> ctx.open(Nav.Tab.ASSISTANT, Route.of(Route.Name.AssistantDraft).applet(route.appletId).logLine(entry))), 0), 24);
+        page.inset(Controls.primary(ctx.context, "Report this to the developer", R.drawable.ns_bug,
+            () -> ctx.open(Nav.Tab.ASSISTANT, Route.of(Route.Name.AssistantDraft).applet(route.appletId).logLine(entry))), 24);
         page.inset(Controls.pair(ctx.context,
             Controls.secondary(ctx.context, "Copy as JSON", R.drawable.ns_copy, () -> Kit.copy(ctx.context, "Log entry", entry)),
             Controls.secondary(ctx.context, "Share", R.drawable.ns_share, () -> {
@@ -466,16 +466,16 @@ public final class LogScreens {
         if (ctx.previews.on()) {
             View attach = Controls.primary(ctx.context, "Attach to a new issue", R.drawable.ns_issue, () -> {});
             attach.setEnabled(false);
-            page.inset(Controls.block(ctx.context, attach, 0), 24);
+            page.inset(attach, 24);
             page.add(Kit.footer(ctx.context, Copy.COMING_LATER));
         }
         String id = applet == null ? null : applet.id;
         View share = Controls.secondary(ctx.context, "Share…", R.drawable.ns_share, () -> ctx.actions.shareDebugLog(id));
         share.setEnabled(exists);
-        page.inset(Controls.block(ctx.context, share, 0), 16);
+        page.inset(share, 16);
         View save = Controls.text(ctx.context, "Save to Downloads", () -> ctx.actions.saveDebugLog(id));
         save.setEnabled(exists);
-        page.inset(Controls.block(ctx.context, save, 0), 8);
+        page.inset(save, 8);
         page.add(Kit.space(ctx.context, 24));
         return page.root;
     }
@@ -534,11 +534,11 @@ public final class LogScreens {
                 summary.append(stateMark(check.state)).append(' ').append(check.title).append(": ")
                     .append(check.value == null ? "" : check.value + " · ").append(check.detail == null ? "" : check.detail).append("\n");
             }
-            checks.addView(wired);
+            checks.addView(wired, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
             if (sample.getChildCount() > 0) {
                 LinearLayout column = Kit.vertical(ctx.context);
                 column.addView(Kit.sectionPreview(ctx.context, "Not reported yet"));
-                column.addView(sample);
+                column.addView(sample, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
                 column.addView(Kit.previewFooter(ctx.context));
                 previews.addView(column);
             }
@@ -553,7 +553,7 @@ public final class LogScreens {
                 Kit.Card report = new Kit.Card(ctx.context);
                 report.add(new Kit.Row(ctx.context).tile(R.drawable.ns_file, Brand.TILE_ASSISTANT).title("Generate bug report")
                     .subtitle(Copy.COMING_LATER).enabled(false, "Genesis can't do this yet").build());
-                buttons.addView(report);
+                buttons.addView(report, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
             }
             String footer = "Genesis " + info.versionName + (ctx.previews.on() ? " · Let SDK " + info.letSdk + " · manifest schema " + info.manifestSchema : "");
             buttons.addView(Kit.footer(ctx.context, footer));

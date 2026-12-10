@@ -72,7 +72,7 @@ public final class AppletPage {
             View second = offered != null
                 ? Controls.secondary(ctx.context, "Update to " + offered, R.drawable.ns_arrow_up, () -> ctx.actions.checkUpdates(applet.id, true))
                 : null;
-            page.inset(second == null ? Controls.block(ctx.context, open, 0) : Controls.pair(ctx.context, open, second), 16);
+            page.inset(second == null ? open : Controls.pair(ctx.context, open, second), 16);
 
             String share = AppletSheets.shareUrl(applet);
             page.inset(Kit.quickActions(ctx.context,
@@ -286,15 +286,9 @@ public final class AppletPage {
         }), 0);
         page.add(Kit.footer(ctx.context, "Where " + applet.name + "'s websites run. Its own screens stay in Android WebView."));
 
-        page.add(Kit.section(ctx.context, "Controls"));
-        Kit.Card controls = page.card();
-        String reason = "Genesis can't do this from Nirvana Settings yet";
-        controls.add(new Kit.Row(ctx.context).icon(R.drawable.ns_refresh, Brand.MUTED).title("Reload").subtitle(reason).enabled(false, reason).build());
-        controls.add(new Kit.Row(ctx.context).icon(R.drawable.ns_play, Brand.MUTED).title("Restart").subtitle(reason).enabled(false, reason).build());
-        controls.add(new Kit.Row(ctx.context).icon(R.drawable.ns_stop, Brand.MUTED).title("Stop").subtitle(reason).enabled(false, reason).build());
-
         if (!ctx.previews.on()) {
             page.add(Kit.footer(ctx.context, "Live state, contexts and inputs come in a later update."));
+            runtimeControls(ctx, page);
             return page.root;
         }
         AppletRuntime runtime = ctx.data.runtime(applet.id);
@@ -308,6 +302,9 @@ public final class AppletPage {
             for (ContextSlot slot : runtime.contexts) {
                 contexts.add(new Kit.Row(ctx.context).dot(slot.ready ? Brand.DOT_GREEN : Brand.DOT_AMBER, slot.ready ? "Ready" : "Loading")
                     .title(slot.name).subtitle(slot.url + "\n" + slot.document).subtitleLines(2).build());
+            }
+            for (int i = runtime.contexts.size(); i < runtime.contextsMax; i++) {
+                contexts.add(new Kit.Row(ctx.context).icon(R.drawable.ns_plus, Brand.FAINT).title("Free slot").titleColor(Brand.MUTED).build());
             }
         }
         page.add(Kit.sectionPreview(ctx.context, "Activity"));
@@ -327,8 +324,30 @@ public final class AppletPage {
                     .value(input.time).build());
             }
         }
+        page.add(Kit.sectionPreview(ctx.context, "Limits"));
+        Kit.Card limits = page.card();
+        limits.padded(Visuals.meter(ctx.context, "Contexts", runtime.contexts.size() + " / " + runtime.contextsMax,
+            runtime.contextsMax == 0 ? 0 : (float) runtime.contexts.size() / runtime.contextsMax, Brand.ACCENT, null));
+        limits.padded(Visuals.meter(ctx.context, "Pending requests", runtime.pendingRequests + " / " + runtime.pendingMax,
+            runtime.pendingMax == 0 ? 0 : (float) runtime.pendingRequests / runtime.pendingMax, Brand.ACCENT, null));
+        if (runtime.largestDocument > 0) {
+            limits.padded(Visuals.meter(ctx.context, "Largest stored document", Copy.size(runtime.largestDocument) + " / " + Copy.size(runtime.documentMax),
+                (float) runtime.largestDocument / runtime.documentMax, Brand.ACCENT, null));
+        }
         page.add(Kit.previewFooter(ctx.context));
+        runtimeControls(ctx, page);
         return page.root;
+    }
+
+    /** Reload, Restart and Stop: shown at the end, disabled until the host can do them for one applet. */
+    private static void runtimeControls(Screen ctx, Kit.Page page) {
+        page.add(Kit.section(ctx.context, "Controls"));
+        Kit.Card controls = page.card();
+        String reason = "Genesis can't do this from Nirvana Settings yet";
+        controls.add(new Kit.Row(ctx.context).icon(R.drawable.ns_refresh, Brand.MUTED).title("Reload").subtitle(reason).enabled(false, reason).build());
+        controls.add(new Kit.Row(ctx.context).icon(R.drawable.ns_play, Brand.MUTED).title("Restart").subtitle(reason).enabled(false, reason).build());
+        controls.add(new Kit.Row(ctx.context).icon(R.drawable.ns_stop, Brand.MUTED).title("Stop").subtitle(reason).enabled(false, reason).build());
+        page.column.addView(Kit.space(ctx.context, 24));
     }
 
     // -----------------------------------------------------------------------------------------
@@ -521,10 +540,10 @@ public final class AppletPage {
             if (applet.update.withdrawn) {
                 page.inset(Status.note(ctx.context, Status.Note.ERROR, "Withdrawn.",
                     "The publisher withdrew " + applet.version + ". Install another version, or keep this one and stop being told."), 16);
-                page.inset(Controls.block(ctx.context, Controls.secondary(ctx.context, "Keep this version", () -> {
+                page.inset(Controls.secondary(ctx.context, "Keep this version", () -> {
                     ctx.actions.keepVersion(applet.id);
                     ctx.refresh();
-                }), 0), 8);
+                }), 8);
             } else if (applet.update.incompatible != null) {
                 page.inset(Status.note(ctx.context, Status.Note.WARN, "Needs a newer Genesis.",
                     applet.update.version + " is out, but " + applet.update.incompatible), 16);

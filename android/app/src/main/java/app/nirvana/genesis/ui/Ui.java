@@ -88,6 +88,8 @@ public final class Ui {
         void storageSize(java.util.function.LongConsumer result);
         /** Whether the applet is bundled with an app drawer entry of its own. */
         boolean inAppDrawer(String appletId);
+        /** Whether the launcher shows a pinned home-screen shortcut of the applet. */
+        boolean pinnedToHome(String appletId);
         /** Opens the applet's service connections: addresses and tokens for its outside services. */
         void openConnections(String appletId);
         /** Opens `url` in the applet, as a link the user picked for it. */

@@ -311,6 +311,8 @@ public final class Visuals {
             plus.addView(Brand.icon(context, R.drawable.ns_plus, Brand.ACCENT), new FrameLayout.LayoutParams(Brand.dp(context, 26), Brand.dp(context, 26), Gravity.CENTER));
             cells.add(cell(context, new GridTile(plus, addLabel, 0, 0, null, add, null, null)));
         }
+        // Weighted columns exist only where a cell is, so fill the last row to keep every column.
+        while (cells.size() % columns != 0) cells.add(new View(context));
         for (View cell : cells) {
             GridLayout.LayoutParams layout = new GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f));
             layout.width = 0;
@@ -590,9 +592,12 @@ public final class Visuals {
         TextView text = Brand.text(context, code, Brand.Style.MONO, 0xFFF3EDE6);
         text.setTextIsSelectable(true);
         int pad = Brand.dp(context, 14);
-        text.setPadding(pad, pad, copyLabel == null ? pad : Brand.dp(context, 56), pad);
+        text.setPadding(pad, pad, pad, pad);
         scroll.addView(text);
-        block.addView(scroll, new FrameLayout.LayoutParams(-1, -2));
+        // The copy button keeps its own column, so a long line scrolls beside it, never under it.
+        FrameLayout.LayoutParams scrollLayout = new FrameLayout.LayoutParams(-1, -2);
+        if (copyLabel != null) scrollLayout.setMarginEnd(Brand.dp(context, 44));
+        block.addView(scroll, scrollLayout);
         if (copyLabel != null) {
             FrameLayout copy = Kit.iconButton(context, R.drawable.ns_copy, "Copy " + copyLabel, 0, () -> Kit.copy(context, copyLabel, code));
             ((FrameLayout) copy.getChildAt(0)).setBackground(Brand.pressable(context, Brand.oval(0x26FFFFFF), 20));
