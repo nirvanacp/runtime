@@ -70,6 +70,14 @@ public final class Screens {
             case AssistantDraft: return AssistantScreens::draft;
             case AssistantFeature: return AssistantScreens::feature;
             case You: return YouScreens::home;
+            case Account: return YouScreens::account;
+            case SignIn: return YouScreens::signIn;
+            case DeviceCode: return YouScreens::deviceCode;
+            case Runtime: return YouScreens::runtime;
+            case Permissions: return YouScreens::permissions;
+            case HomeDrawer: return YouScreens::homeDrawer;
+            case DeveloperOptions: return YouScreens::developerOptions;
+            case About: return YouScreens::about;
             case Welcome: return WelcomeScreens::welcome;
             default: return null;
         }
