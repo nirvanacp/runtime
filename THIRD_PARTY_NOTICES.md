@@ -209,6 +209,15 @@ The release runtime classpath of the Android app, with versions as resolved by G
 
 The Gradle BOM entries (`kotlin-bom`, `kotlinx-coroutines-bom`, `kotlinx-serialization-bom`) contain no code.
 
+## Fonts
+
+The manager window (Nirvana Settings) ships two typefaces as variable TrueType files in `res/font`, taken unmodified from <https://github.com/google/fonts>.
+
+| Font | Files | Licence | Source |
+| --- | --- | --- | --- |
+| Manrope | `manrope_variable.ttf` (weights 200 to 800) | OFL-1.1 | <https://github.com/googlefonts/manrope>, Copyright 2018 The Manrope Project Authors |
+| JetBrains Mono | `jetbrainsmono_variable.ttf` (weights 100 to 800) | OFL-1.1 | <https://github.com/JetBrains/JetBrainsMono>, Copyright 2020 The JetBrains Mono Project Authors |
+
 ## Licence texts
 
 - Apache-2.0: <https://www.apache.org/licenses/LICENSE-2.0>
@@ -220,3 +229,4 @@ The Gradle BOM entries (`kotlin-bom`, `kotlinx-coroutines-bom`, `kotlinx-seriali
 - Unlicense: <https://unlicense.org/>
 - Apache-2.0 WITH LLVM-exception: <https://llvm.org/LICENSE.txt>
 - LGPL-2.1: <https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html>
+- OFL-1.1: <https://openfontlicense.org/open-font-license-official-text/>
