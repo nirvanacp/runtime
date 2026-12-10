@@ -164,6 +164,9 @@ public final class SettingsApp {
     /** A host error; true when the Add applet page shows it in its error box. */
     public boolean error(String message) { return AddScreens.error(screen, message); }
 
+    /** A shared GitHub repository link: the Add applet page, finding that repository. */
+    public void addFromRepository(String repository) { AddScreens.open(screen, repository, null); }
+
     /** "Use another version" of an installed GitHub applet (a launcher entry). */
     public void changeVersion(JSONObject entry) {
         AddScreens.changeVersion(screen, Ui.str(entry, "repository"), entry.optString("appletId"));

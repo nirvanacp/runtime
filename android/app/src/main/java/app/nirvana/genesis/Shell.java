@@ -1516,6 +1516,13 @@ final class Shell implements Views.Listener, Ui.Actions {
     /** The link chooser as a Nirvana Settings action sheet: the applets for its website, then "Create a new applet". */
     private void chooseAppletSheet(String url, JSONArray applets, boolean external) {
         List<Sheets.Item> items = new ArrayList<>();
+        String repository = repositoryOf(url);
+        if (repository != null) {
+            items.add(new Sheets.Item(R.drawable.ns_download_circle, "Add applets from " + repository, false, () -> {
+                ui.pages.clear();
+                settingsApp.addFromRepository(repository);
+            }));
+        }
         for (int i = 0; i < applets.length(); i++) {
             JSONObject entry = applets.optJSONObject(i);
             String id = entry == null ? "" : entry.optString("appletId");
@@ -1525,6 +1532,17 @@ final class Shell implements Views.Listener, Ui.Actions {
         items.add(new Sheets.Item(R.drawable.ns_plus, "Create a new applet", false,
             () -> ui.pages.push(CreateApplet.TAG, () -> CreateApplet.page(ui, url), null, false)));
         Sheets.actions(settingsApp.context(), linkTitle(url), items).setOnCancelListener(d -> leaveFor(external));
+    }
+
+    /** The `owner/name` of a github.com repository link, or null for any other link. */
+    static String repositoryOf(String url) {
+        Uri uri = Uri.parse(url);
+        String host = uri.getHost();
+        if (host == null || !(host.equalsIgnoreCase("github.com") || host.equalsIgnoreCase("www.github.com"))) return null;
+        List<String> path = uri.getPathSegments();
+        if (path.size() < 2) return null;
+        String name = path.get(1).endsWith(".git") ? path.get(1).substring(0, path.get(1).length() - 4) : path.get(1);
+        return name.isEmpty() ? null : path.get(0) + "/" + name;
     }
 
     /** "Use another version" from a notice: the versions of the applet's repository, in Nirvana Settings. */
