@@ -19,6 +19,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import app.nirvana.genesis.settings.Brand;
+import app.nirvana.genesis.settings.SettingsApp;
 import app.nirvana.genesis.ui.AddFlow;
 import app.nirvana.genesis.ui.Connections;
 import app.nirvana.genesis.ui.CreateApplet;
@@ -101,6 +103,8 @@ final class Shell implements Views.Listener, Ui.Actions {
     private boolean fading;
     private final Ui ui;
     private final Home home;
+    /** Nirvana Settings, the manager window's content; null in an applet window. */
+    private final SettingsApp settingsApp;
     private final AddFlow addFlow;
     private final Review review;
     private final Manage manage;
@@ -173,6 +177,13 @@ final class Shell implements Views.Listener, Ui.Actions {
 
         home.root.setVisibility(View.GONE);
         root.addView(home.root, new FrameLayout.LayoutParams(-1, -1));
+        settingsApp = window == null ? new SettingsApp(activity, ui) : null;
+        if (settingsApp != null) {
+            // The manager window is Nirvana Settings, light whatever the system theme.
+            settingsApp.hide();
+            root.setBackgroundColor(Brand.PAGE);
+            root.addView(settingsApp.root, new FrameLayout.LayoutParams(-1, -1));
+        }
 
         applet = new FrameLayout(activity);
         sources = new FrameLayout(activity) {
@@ -222,7 +233,13 @@ final class Shell implements Views.Listener, Ui.Actions {
         root.addView(ui.root(), new FrameLayout.LayoutParams(-1, -1));
 
         activity.setContentView(root);
-        tokens.applySystemBars(activity);
+        applySystemBars();
+    }
+
+    /** The manager window keeps Nirvana Settings' light bars; an applet window follows the appearance. */
+    private void applySystemBars() {
+        if (settingsApp != null) Brand.applySystemBars(activity);
+        else tokens.applySystemBars(activity);
     }
 
     /** Replaces the content with S27; used when the WebView lacks required features. */
@@ -252,8 +269,12 @@ final class Shell implements Views.Listener, Ui.Actions {
         ui.updatesCheckedAt = updatesCheckedAt;
         appletId = null;
         applet.setVisibility(View.GONE);
-        home.root.setVisibility(View.VISIBLE);
-        home.render();
+        if (settingsApp != null) {
+            settingsApp.render();
+        } else {
+            home.root.setVisibility(View.VISIBLE);
+            home.render();
+        }
         ui.pages.refresh();
         owner.launcherShown();
     }
@@ -262,6 +283,7 @@ final class Shell implements Views.Listener, Ui.Actions {
     void updateApplets(JSONArray applets, long updatesCheckedAt) {
         ui.applets = applets;
         ui.updatesCheckedAt = updatesCheckedAt;
+        if (settingsApp != null) settingsApp.refresh();
         ui.pages.refresh();
     }
 
@@ -280,6 +302,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         appletId = id;
         appletName = name;
         home.root.setVisibility(View.GONE);
+        if (settingsApp != null) settingsApp.hide();
         applet.setVisibility(View.VISIBLE);
         splash.show(name, accent, icon);
         if (activity instanceof AppletActivity) ((AppletActivity) activity).describeTask(name, accent, icon);
@@ -977,6 +1000,7 @@ final class Shell implements Views.Listener, Ui.Actions {
     boolean back() {
         if (closeCustomView()) return true;
         if (ui.pages.back()) return true;
+        if (settingsApp != null && settingsApp.back()) return true;
         if (popup == null) return false;
         if (popup.tab.canGoBack()) popup.tab.goBack();
         else closePopup();
@@ -1400,6 +1424,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         GeckoEngine.configurationChanged(activity.getResources().getConfiguration());
         for (Views.Page page : pages.values()) page.tab.configurationChanged();
         if (popup != null) popup.tab.configurationChanged();
+        if (settingsApp != null) settingsApp.configurationChanged();
         boolean dark = (activity.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         if (dark == tokens.dark) return;
@@ -1407,14 +1432,14 @@ final class Shell implements Views.Listener, Ui.Actions {
         activity.getTheme().applyStyle(R.style.Theme_NirvanaGenesis, true);
         tokens = new Tokens(activity);
         ui.tokens = tokens;
-        root.setBackgroundColor(tokens.surface);
+        root.setBackgroundColor(settingsApp != null ? Brand.PAGE : tokens.surface);
         barrier.setBackgroundColor(tokens.surface);
         revealed.setBackgroundColor(tokens.surface);
         popupSheet.setBackgroundColor(tokens.surface);
         splash.restyle(tokens);
         bar.restyle(tokens);
         GenesisMenu.tint(menu, tokens, revealedPage != null);
-        tokens.applySystemBars(activity);
+        applySystemBars();
         if (home.root.getVisibility() == View.VISIBLE) home.render();
         ui.pages.rebuildAll();
     }

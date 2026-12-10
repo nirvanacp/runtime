@@ -1,0 +1,53 @@
+package app.nirvana.genesis.settings;
+
+import android.view.View;
+import app.nirvana.genesis.R;
+import app.nirvana.genesis.settings.data.Copy;
+import app.nirvana.genesis.settings.screens.AppletsScreens;
+import app.nirvana.genesis.settings.screens.AssistantScreens;
+import app.nirvana.genesis.settings.screens.DataScreens;
+import app.nirvana.genesis.settings.screens.FactoryScreens;
+import app.nirvana.genesis.settings.screens.WelcomeScreens;
+import app.nirvana.genesis.settings.screens.YouScreens;
+
+/**
+ * The registry from a {@link Route.Name} to the screen that builds it. To add a screen, write
+ * {@code static View build(Screen ctx, Route route)} in its area file under
+ * {@code settings/screens/} and add a {@code case} here. A route without a case shows a
+ * placeholder with a back link, so every route is reachable while screens are being written.
+ */
+public final class Screens {
+    private Screens() {}
+
+    /** A screen: builds the view for a route. */
+    public interface Builder {
+        View build(Screen ctx, Route route);
+    }
+
+    static View build(Screen ctx, Route route) {
+        Builder builder = builder(route.name);
+        View view = builder == null ? placeholder(ctx, route) : builder.build(ctx, route);
+        return view == null ? placeholder(ctx, route) : view;
+    }
+
+    private static Builder builder(Route.Name name) {
+        switch (name) {
+            case Main: return AppletsScreens::main;
+            case Data: return DataScreens::home;
+            case Factory: return FactoryScreens::home;
+            case Assistant: return AssistantScreens::home;
+            case You: return YouScreens::home;
+            case Welcome: return WelcomeScreens::welcome;
+            default: return null;
+        }
+    }
+
+    /** A screen not written yet: a back link, its title and an empty state. */
+    public static View placeholder(Screen ctx, Route route) {
+        Kit.Page page = new Kit.Page(ctx.context, null);
+        if (ctx.nav.depth() > 1) page.add(Kit.backTitle(ctx.context, ctx.backLabel(), ctx::back, route.name.title, null));
+        else page.add(Kit.largeTitle(ctx.context, route.name.title));
+        page.inset(Kit.empty(ctx.context, R.drawable.ns_clock, Copy.COMING_LATER, "This screen is coming in a later step.", null, null), 24);
+        return page.root;
+    }
+}
