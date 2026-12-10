@@ -417,6 +417,33 @@ final class GeckoPage implements WebsitePage {
         if (!"resting".equals(level)) revive();
         session.setActive("awake".equals(level));
         view.setVisibility("awake".equals(level) ? View.VISIBLE : View.INVISIBLE);
+        main.removeCallbacks(dropSurface);
+        if ("awake".equals(level)) surface(true);
+        else main.postDelayed(dropSurface, SURFACE_LINGER_MS);
+    }
+
+    /**
+     * How long a page that stopped being awake keeps its drawing surface. Gecko's compositor goes
+     * on drawing the last frame it got for as long as it has a surface: when that frame holds one
+     * of the website's endless animations (a spinner, a loading placeholder), the GPU process
+     * draws it at the display's rate though the session is inactive and the page is covered,
+     * most of a core. Android before 12 keeps a SurfaceView's surface while only an ancestor is
+     * invisible, so the surface view itself is hidden, which pauses the compositor. The wait keeps
+     * a page that wakes again within moments from making its surface anew each time.
+     */
+    private static final long SURFACE_LINGER_MS = 3000;
+
+    private final Runnable dropSurface = this::dropSurface;
+
+    private void dropSurface() {
+        if (!destroyed && !revealed && fullParent == null && !"awake".equals(level)) surface(false);
+    }
+
+    private void surface(boolean shown) {
+        for (int i = 0; i < view.getChildCount(); i++) {
+            View child = view.getChildAt(i);
+            if (child instanceof android.view.SurfaceView) child.setVisibility(shown ? View.VISIBLE : View.INVISIBLE);
+        }
     }
 
     /**
