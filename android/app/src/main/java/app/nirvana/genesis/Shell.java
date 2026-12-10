@@ -909,6 +909,7 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     void showError(String message) {
         dismissProgress();
+        erasingDone();
         if (addFlow.error(message)) return;
         show(new MaterialAlertDialogBuilder(activity).setTitle("Genesis").setMessage(message).setPositiveButton("Close", null)
             .setOnDismissListener(d -> leaveIfEmpty()));
@@ -917,6 +918,16 @@ final class Shell implements Views.Listener, Ui.Actions {
     /** An applet window whose applet did not start has nothing to show after its message: Genesis opens instead. */
     private void leaveIfEmpty() {
         if (!destroyed && window != null && appletId == null && ui.pages.top() == null) goHome();
+    }
+
+    /**
+     * The host answers an erase with a message ("Data cleared", or an error), and a removal with
+     * new launcher entries; Nirvana Settings stops showing the applet as erasing on either.
+     */
+    private void erasingDone() {
+        if (settingsApp == null) return;
+        settingsApp.data().erasingDone();
+        settingsApp.refresh();
     }
 
     /** "Go to Home" in an applet window opens the Genesis list; the manager already shows it. */
@@ -928,6 +939,7 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     /** Update checks from the Updates page answer with a short toast; anything else gets a dialog. */
     void showInfo(String title, String message) {
+        erasingDone();
         if ("updates".equals(ui.pages.top())) {
             Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
             return;
@@ -2020,6 +2032,12 @@ final class Shell implements Views.Listener, Ui.Actions {
     }
 
     @Override public void storageSize(java.util.function.LongConsumer result) { owner.storageSize(result); }
+
+    @Override public boolean inAppDrawer(String appletId) { return GenesisApp.runtime(activity).drawer.has(appletId); }
+
+    @Override public void openConnections(String appletId) { connections.open(appletId); }
+
+    @Override public void openSite(String appletId, String url) { openUrl(url, appletId, false); }
 
     private void appletEvent(String type, String id) {
         try { owner.send(Bridge.event(type).put("appletId", id)); }

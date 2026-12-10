@@ -91,6 +91,12 @@ public final class Ui {
         List<String> visitedUrls();
         /** Total bytes Genesis stores for applets on this phone, computed off the UI thread. */
         void storageSize(java.util.function.LongConsumer result);
+        /** Whether the applet is bundled with an app drawer entry of its own. */
+        boolean inAppDrawer(String appletId);
+        /** Opens the applet's service connections: addresses and tokens for its outside services. */
+        void openConnections(String appletId);
+        /** Opens `url` in the applet, as a link the user picked for it. */
+        void openSite(String appletId, String url);
     }
 
     public final Activity activity;

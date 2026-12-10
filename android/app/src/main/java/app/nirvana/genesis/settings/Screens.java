@@ -33,6 +33,7 @@ public final class Screens {
     private static Builder builder(Route.Name name) {
         switch (name) {
             case Main: return AppletsScreens::main;
+            case AllApplets: return AppletsScreens::all;
             case Data: return DataScreens::home;
             case Factory: return FactoryScreens::home;
             case Assistant: return AssistantScreens::home;

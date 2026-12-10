@@ -41,6 +41,13 @@ public interface Data {
     boolean healthy();
     /** Genesis reported a problem since launch (sets the runtime chip to "Needs attention"). */
     void hostProblem(String message);
+    /**
+     * The user started removing the applet or clearing its data. It shows "Erasing data…" until
+     * the host answers: a removed applet leaves the entries, a cleared one gets a message.
+     */
+    void markErasing(String appletId);
+    /** The host answered an erase, with its result or a refusal. */
+    void erasingDone();
     /** What the applet is doing now. Preview until SYS-2. */
     AppletRuntime runtime(String appletId);
     /** Applets with a live window now (wired where the shell tracks them, else empty). */

@@ -18,7 +18,7 @@ public final class WelcomeScreens {
         };
         Kit.Page page = new Kit.Page(ctx.context, Kit.flowBar(ctx.context, null, null, "Skip", done));
         page.add(Kit.empty(ctx.context, R.drawable.ns_grid, "Your websites, as apps you design",
-            "Nirvana Settings runs applets: phone screens built on the sites you already use.", null, null));
+            "Genesis runs applets: phone screens built on the sites you already use. Nirvana Settings manages them.", null, null));
         page.add(Controls.block(ctx.context, Controls.primary(ctx.context, "Get started", done), 8));
         return page.root;
     }

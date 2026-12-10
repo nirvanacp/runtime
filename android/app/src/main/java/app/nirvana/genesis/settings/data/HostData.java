@@ -77,6 +77,8 @@ public final class HostData implements Data {
     private List<Applet> applets;
     private String hostProblem;
     private final Set<String> hiddenDemoDrafts = new HashSet<>();
+    /** Applets whose erase the user started here and the host hasn't answered yet. */
+    private final Set<String> erasing = new HashSet<>();
 
     public HostData(Context context, Ui ui, Previews previews) {
         this.context = context.getApplicationContext();
@@ -96,7 +98,15 @@ public final class HostData implements Data {
     @Override public List<Applet> applets() {
         if (applets == null) {
             List<Applet> parsed = new ArrayList<>();
-            for (JSONObject entry : ui.entries()) parsed.add(parse(entry));
+            Set<String> present = new HashSet<>();
+            for (JSONObject entry : ui.entries()) {
+                Applet applet = parse(entry);
+                applet.erasing = erasing.contains(applet.id);
+                present.add(applet.id);
+                parsed.add(applet);
+            }
+            // A removed applet's erase is over once its entry is gone.
+            erasing.retainAll(present);
             applets = parsed;
         }
         return new ArrayList<>(applets);
@@ -123,6 +133,18 @@ public final class HostData implements Data {
     }
 
     @Override public void hostProblem(String message) { hostProblem = message == null ? "" : message; }
+
+    @Override public void markErasing(String appletId) {
+        if (appletId == null) return;
+        erasing.add(appletId);
+        applets = null;
+    }
+
+    @Override public void erasingDone() {
+        if (erasing.isEmpty()) return;
+        erasing.clear();
+        applets = null;
+    }
 
     @Override public AppletRuntime runtime(String appletId) {
         Applet applet = applet(appletId);
