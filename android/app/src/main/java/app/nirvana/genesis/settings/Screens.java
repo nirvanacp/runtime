@@ -60,6 +60,12 @@ public final class Screens {
             case ExportLogs: return LogScreens::exportLogs;
             case Diagnostics: return LogScreens::diagnostics;
             case Factory: return FactoryScreens::home;
+            case FactorySignedOut: return FactoryScreens::signedOut;
+            case Repo: return FactoryScreens::repo;
+            case PullRequests: return FactoryScreens::pullRequests;
+            case PullRequest: return FactoryScreens::pullRequest;
+            case Issues: return FactoryScreens::issues;
+            case Issue: return FactoryScreens::issue;
             case Assistant: return AssistantScreens::home;
             case You: return YouScreens::home;
             case Welcome: return WelcomeScreens::welcome;
