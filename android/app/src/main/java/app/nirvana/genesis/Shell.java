@@ -19,15 +19,13 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
-import app.nirvana.genesis.ui.AddFlow;
+import app.nirvana.genesis.settings.Brand;
+import app.nirvana.genesis.settings.SettingsApp;
+import app.nirvana.genesis.settings.Sheets;
 import app.nirvana.genesis.ui.Connections;
 import app.nirvana.genesis.ui.CreateApplet;
 import app.nirvana.genesis.ui.GenesisMenu;
-import app.nirvana.genesis.ui.Home;
-import app.nirvana.genesis.ui.Manage;
 import app.nirvana.genesis.ui.Notices;
-import app.nirvana.genesis.ui.Review;
-import app.nirvana.genesis.ui.Settings;
 import app.nirvana.genesis.ui.Splash;
 import app.nirvana.genesis.ui.Tokens;
 import app.nirvana.genesis.ui.Ui;
@@ -100,13 +98,10 @@ final class Shell implements Views.Listener, Ui.Actions {
     /** The cover's fade has begun. */
     private boolean fading;
     private final Ui ui;
-    private final Home home;
-    private final AddFlow addFlow;
-    private final Review review;
-    private final Manage manage;
+    /** Nirvana Settings, the manager window's content; null in an applet window. */
+    private final SettingsApp settingsApp;
     private final Connections connections;
     private final Notices notices;
-    private final Settings settings;
     private final Map<String, Views.Page> pages = new HashMap<>();
     /** The saved history of each discarded context page, by view, until the host restores the page. */
     private final Map<String, Object> discarded = new HashMap<>();
@@ -152,27 +147,20 @@ final class Shell implements Views.Listener, Ui.Actions {
         downloads = new Downloads(activity, this);
         tokens = new Tokens(activity);
         ui = new Ui(activity, tokens, this);
-        addFlow = new AddFlow(ui);
         connections = new Connections(ui);
-        manage = new Manage(ui, addFlow, connections);
-        notices = new Notices(ui, addFlow);
-        settings = new Settings(ui, manage::updates);
-        review = new Review(ui, addFlow::finish);
-        home = new Home(ui, new Home.Navigator() {
-            @Override public void settings() { settings.open(); }
-            @Override public void updates() { manage.updates(); }
-            @Override public void info(String id) { manage.info(id); }
-            @Override public void addFromRepository() { addFlow.open(null, null); }
-            @Override public void control() { ui.pages.push("control", () -> Settings.control(ui), null, false); }
-            @Override public void remove(String id) { manage.remove(id); }
-        });
+        notices = new Notices(ui, this::changeVersion);
 
         root = new FrameLayout(activity);
         root.setBackgroundColor(tokens.surface);
         applyInsets(root);
 
-        home.root.setVisibility(View.GONE);
-        root.addView(home.root, new FrameLayout.LayoutParams(-1, -1));
+        settingsApp = window == null ? new SettingsApp(activity, ui) : null;
+        if (settingsApp != null) {
+            // The manager window is Nirvana Settings, light whatever the system theme.
+            settingsApp.hide();
+            root.setBackgroundColor(Brand.PAGE);
+            root.addView(settingsApp.root, new FrameLayout.LayoutParams(-1, -1));
+        }
 
         applet = new FrameLayout(activity);
         sources = new FrameLayout(activity) {
@@ -200,7 +188,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         website = new LinearLayout(activity);
         website.setOrientation(LinearLayout.VERTICAL);
         bar = new WebsiteBar(activity, tokens, () -> { if (!closePopup()) owner.send(GenesisRuntime.windowEvent("websiteDone", window)); });
-        bar.setOnUpdate(manage::updates);
+        bar.setOnUpdate(() -> { if (appletId != null) openSettings(MainActivity.SETTINGS_UPDATES, appletId); });
         bar.setVisibility(View.GONE);
         website.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         revealed = new Views.Revealed(activity);
@@ -222,7 +210,13 @@ final class Shell implements Views.Listener, Ui.Actions {
         root.addView(ui.root(), new FrameLayout.LayoutParams(-1, -1));
 
         activity.setContentView(root);
-        tokens.applySystemBars(activity);
+        applySystemBars();
+    }
+
+    /** The manager window keeps Nirvana Settings' light bars; an applet window follows the appearance. */
+    private void applySystemBars() {
+        if (settingsApp != null) Brand.applySystemBars(activity);
+        else tokens.applySystemBars(activity);
     }
 
     /** Replaces the content with S27; used when the WebView lacks required features. */
@@ -252,8 +246,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         ui.updatesCheckedAt = updatesCheckedAt;
         appletId = null;
         applet.setVisibility(View.GONE);
-        home.root.setVisibility(View.VISIBLE);
-        home.render();
+        if (settingsApp != null) settingsApp.render();
         ui.pages.refresh();
         owner.launcherShown();
     }
@@ -262,6 +255,7 @@ final class Shell implements Views.Listener, Ui.Actions {
     void updateApplets(JSONArray applets, long updatesCheckedAt) {
         ui.applets = applets;
         ui.updatesCheckedAt = updatesCheckedAt;
+        if (settingsApp != null) settingsApp.refresh();
         ui.pages.refresh();
     }
 
@@ -279,7 +273,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         ui.pages.clear();
         appletId = id;
         appletName = name;
-        home.root.setVisibility(View.GONE);
+        if (settingsApp != null) settingsApp.hide();
         applet.setVisibility(View.VISIBLE);
         splash.show(name, accent, icon);
         if (activity instanceof AppletActivity) ((AppletActivity) activity).describeTask(name, accent, icon);
@@ -477,7 +471,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         bar.setTitle(title);
         bar.setUrl(page.tab.url());
         JSONObject entry = appletId == null ? null : ui.entry(appletId);
-        bar.setReason(appletName, websiteChosen, entry != null && Home.hasUpdate(entry));
+        bar.setReason(appletName, websiteChosen, entry != null && Ui.hasUpdate(entry));
         websiteChosen = false;
         bar.setVisibility(View.VISIBLE);
         GenesisMenu.tint(menu, tokens, true);
@@ -832,9 +826,9 @@ final class Shell implements Views.Listener, Ui.Actions {
         });
     }
 
-    /** A running flow's message; null ends it. The add flow shows its own pages; others get a dialog. */
+    /** A running flow's message; null ends it. Nirvana Settings shows the add flow's own; others get a dialog. */
     void showProgress(String message) {
-        if (addFlow.progress(message) && message != null) return;
+        if (settingsApp != null && settingsApp.progress(message) && message != null) return;
         if (message == null) {
             if (progress != null) progress.dismiss();
             progress = null;
@@ -862,20 +856,34 @@ final class Shell implements Views.Listener, Ui.Actions {
             }).show();
     }
 
+    /*
+     * The add, review and install pages are Nirvana Settings pages. The Router hands them to the
+     * manager window; an applet window that still gets one (no manager window exists) ends the
+     * flow and opens Nirvana Settings, where the user starts it again.
+     */
+
     void showRepositoryApplets(JSONObject command) {
         dismissProgress();
-        addFlow.repositoryApplets(command);
+        if (settingsApp != null) settingsApp.repositoryApplets(command);
+        else leaveFlow(true);
     }
 
     void showImportReview(JSONObject command) {
         dismissProgress();
-        review.show(command);
+        if (settingsApp != null) settingsApp.review(command);
+        else leaveFlow(true);
     }
 
     void showInstalled(JSONObject command) {
         dismissProgress();
-        addFlow.finish();
-        review.installed(command);
+        if (settingsApp != null) settingsApp.installed(command);
+        else leaveFlow(false);
+    }
+
+    /** An applet window got a flow page: it cancels the flow unless it already ended, and opens Nirvana Settings. */
+    private void leaveFlow(boolean cancel) {
+        if (cancel) owner.send(Bridge.event("cancelFlow"));
+        goHome();
     }
 
     private void dismissProgress() {
@@ -886,7 +894,8 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     void showError(String message) {
         dismissProgress();
-        if (addFlow.error(message)) return;
+        erasingDone();
+        if (settingsApp != null && settingsApp.error(message)) return;
         show(new MaterialAlertDialogBuilder(activity).setTitle("Genesis").setMessage(message).setPositiveButton("Close", null)
             .setOnDismissListener(d -> leaveIfEmpty()));
     }
@@ -896,6 +905,16 @@ final class Shell implements Views.Listener, Ui.Actions {
         if (!destroyed && window != null && appletId == null && ui.pages.top() == null) goHome();
     }
 
+    /**
+     * The host answers an erase with a message ("Data cleared", or an error), and a removal with
+     * new launcher entries; Nirvana Settings stops showing the applet as erasing on either.
+     */
+    private void erasingDone() {
+        if (settingsApp == null) return;
+        settingsApp.data().erasingDone();
+        settingsApp.refresh();
+    }
+
     /** "Go to Home" in an applet window opens the Genesis list; the manager already shows it. */
     @Override public void goHome() {
         if (window == null) return;
@@ -903,9 +922,32 @@ final class Shell implements Views.Listener, Ui.Actions {
         catch (RuntimeException error) { activity.moveTaskToBack(true); }
     }
 
+    /**
+     * Opens a Nirvana Settings page for an applet ("info" or "report") from the Genesis menu. An
+     * applet window starts the manager with the request as extras; the manager window shows its
+     * launcher and goes there itself.
+     */
+    private void openSettings(String page, String id) {
+        if (window == null) {
+            if (settingsApp == null) return;
+            settingsApp.openLink(page, id);
+            menu("home");
+            return;
+        }
+        Intent intent = new Intent(activity, MainActivity.class).putExtra(MainActivity.EXTRA_SETTINGS, page).putExtra(MainActivity.EXTRA_SETTINGS_APPLET, id);
+        try { activity.startActivity(intent); }
+        catch (RuntimeException error) { activity.moveTaskToBack(true); }
+    }
+
+    /** A deep link into Nirvana Settings the manager received; it shows once the launcher does. */
+    void openSettingsLink(String page, String id) {
+        if (settingsApp != null) settingsApp.openLink(page, id);
+    }
+
     /** Update checks from the Updates page answer with a short toast; anything else gets a dialog. */
     void showInfo(String title, String message) {
-        if ("updates".equals(ui.pages.top())) {
+        erasingDone();
+        if (settingsApp != null && settingsApp.showsUpdates()) {
             Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
             return;
         }
@@ -977,6 +1019,7 @@ final class Shell implements Views.Listener, Ui.Actions {
     boolean back() {
         if (closeCustomView()) return true;
         if (ui.pages.back()) return true;
+        if (settingsApp != null && settingsApp.back()) return true;
         if (popup == null) return false;
         if (popup.tab.canGoBack()) popup.tab.goBack();
         else closePopup();
@@ -1299,8 +1342,8 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     private void showAndroidSettings(List<String> permissions) {
         show(new MaterialAlertDialogBuilder(activity)
-            .setTitle("Android blocks Genesis from using your " + permissionNames(permissions))
-            .setMessage("Allow it for Genesis in Android's settings, under Permissions.")
+            .setTitle("Android blocks " + appName() + " from using your " + permissionNames(permissions))
+            .setMessage("Allow it for " + appName() + " in Android's settings, under Permissions.")
             .setPositiveButton("Open settings", (d, w) -> openSettings(
                 new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", activity.getPackageName(), null))))
@@ -1400,6 +1443,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         GeckoEngine.configurationChanged(activity.getResources().getConfiguration());
         for (Views.Page page : pages.values()) page.tab.configurationChanged();
         if (popup != null) popup.tab.configurationChanged();
+        if (settingsApp != null) settingsApp.configurationChanged();
         boolean dark = (activity.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         if (dark == tokens.dark) return;
@@ -1407,15 +1451,14 @@ final class Shell implements Views.Listener, Ui.Actions {
         activity.getTheme().applyStyle(R.style.Theme_NirvanaGenesis, true);
         tokens = new Tokens(activity);
         ui.tokens = tokens;
-        root.setBackgroundColor(tokens.surface);
+        root.setBackgroundColor(settingsApp != null ? Brand.PAGE : tokens.surface);
         barrier.setBackgroundColor(tokens.surface);
         revealed.setBackgroundColor(tokens.surface);
         popupSheet.setBackgroundColor(tokens.surface);
         splash.restyle(tokens);
         bar.restyle(tokens);
         GenesisMenu.tint(menu, tokens, revealedPage != null);
-        tokens.applySystemBars(activity);
-        if (home.root.getVisibility() == View.VISIBLE) home.render();
+        applySystemBars();
         ui.pages.rebuildAll();
     }
 
@@ -1447,6 +1490,10 @@ final class Shell implements Views.Listener, Ui.Actions {
      * Cancel returns to the app that shared the link.
      */
     void chooseApplet(String url, JSONArray applets, boolean external) {
+        if (settingsApp != null) {
+            chooseAppletSheet(url, applets, external);
+            return;
+        }
         int count = applets.length();
         String[] choices = new String[count + 1];
         String[] ids = new String[count];
@@ -1466,6 +1513,48 @@ final class Shell implements Views.Listener, Ui.Actions {
             .setOnCancelListener(d -> leaveFor(external)));
     }
 
+    /** The link chooser as a Nirvana Settings action sheet: the applets for its website, then "Create a new applet". */
+    private void chooseAppletSheet(String url, JSONArray applets, boolean external) {
+        List<Sheets.Item> items = new ArrayList<>();
+        String repository = repositoryOf(url);
+        if (repository != null) {
+            items.add(new Sheets.Item(R.drawable.ns_download_circle, "Add applets from " + repository, false, () -> {
+                ui.pages.clear();
+                settingsApp.addFromRepository(repository);
+            }));
+        }
+        for (int i = 0; i < applets.length(); i++) {
+            JSONObject entry = applets.optJSONObject(i);
+            String id = entry == null ? "" : entry.optString("appletId");
+            String name = entry == null ? id : entry.optString("name", id);
+            items.add(new Sheets.Item(R.drawable.ns_external, "Open in " + name, false, () -> openUrl(url, id, external)));
+        }
+        items.add(new Sheets.Item(R.drawable.ns_plus, "Create a new applet", false,
+            () -> ui.pages.push(CreateApplet.TAG, () -> CreateApplet.page(ui, url), null, false)));
+        Sheets.actions(settingsApp.context(), linkTitle(url), items).setOnCancelListener(d -> leaveFor(external));
+    }
+
+    /** The `owner/name` of a github.com repository link, or null for any other link. */
+    static String repositoryOf(String url) {
+        Uri uri = Uri.parse(url);
+        String host = uri.getHost();
+        if (host == null || !(host.equalsIgnoreCase("github.com") || host.equalsIgnoreCase("www.github.com"))) return null;
+        List<String> path = uri.getPathSegments();
+        if (path.size() < 2) return null;
+        String name = path.get(1).endsWith(".git") ? path.get(1).substring(0, path.get(1).length() - 4) : path.get(1);
+        return name.isEmpty() ? null : path.get(0) + "/" + name;
+    }
+
+    /** "Use another version" from a notice: the versions of the applet's repository, in Nirvana Settings. */
+    private void changeVersion(JSONObject entry) {
+        if (settingsApp == null) {
+            openSettings(MainActivity.SETTINGS_VERSION, entry.optString("appletId"));
+            return;
+        }
+        ui.pages.clear();
+        settingsApp.changeVersion(entry);
+    }
+
     /** A cancelled chooser for a link another app shared returns to that app, as Back would. */
     private void leaveFor(boolean external) {
         if (external) activity.moveTaskToBack(true);
@@ -1475,35 +1564,6 @@ final class Shell implements Views.Listener, Ui.Actions {
     static String linkTitle(String url) {
         String host = Uri.parse(url).getHost();
         return host == null || host.isEmpty() ? url : host;
-    }
-
-    /** "Open a link": a URL field, prefilled when the clipboard holds a website link. */
-    @Override public void openLink() {
-        LinearLayout form = new LinearLayout(activity);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(tokens.dp(24), tokens.dp(8), tokens.dp(24), 0);
-        android.widget.EditText field = authField("https://…", android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        String copied = clipboardLink();
-        if (copied != null) field.setText(copied);
-        form.addView(field, new LinearLayout.LayoutParams(-1, -2));
-        show(new MaterialAlertDialogBuilder(activity)
-            .setTitle("Open a link")
-            .setMessage("Choose the applet that opens it, or create a new one.")
-            .setView(form)
-            .setPositiveButton("Open", (d, w) -> {
-                String url = field.getText().toString().trim();
-                if (!url.isEmpty()) openUrl(url, null, false);
-            })
-            .setNegativeButton("Cancel", null));
-    }
-
-    private String clipboardLink() {
-        android.content.ClipboardManager clipboard = activity.getSystemService(android.content.ClipboardManager.class);
-        android.content.ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
-        if (clip == null || clip.getItemCount() == 0) return null;
-        CharSequence text = clip.getItemAt(0).getText();
-        String value = text == null ? "" : text.toString().trim();
-        return value.matches("(?i)https?://\\S+") ? value : null;
     }
 
     /** Sends an event that starts or continues a repository flow, whose pages come back here. */
@@ -1787,7 +1847,7 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     @Override public void addToHomeScreen(String appletId) {
         GenesisApp.runtime(activity).shortcuts.pin(activity, ui.entry(appletId),
-            () -> showInfo("Add to home screen", "Your launcher can't add icons. Open the applet from Genesis."));
+            () -> showInfo("Add to home screen", "Your launcher can't add icons. Open the applet from " + appName() + "."));
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1818,10 +1878,13 @@ final class Shell implements Views.Listener, Ui.Actions {
         if (!androidx.core.app.NotificationManagerCompat.from(activity).areNotificationsEnabled()) showNotificationSettings(entry.optString("name"));
     }
 
+    /** The launcher label (Nirvana Settings, or Nirvana Settings Dev), as Android's own settings show it. */
+    private String appName() { return activity.getString(R.string.app_name); }
+
     private void showNotificationSettings(String name) {
         show(new MaterialAlertDialogBuilder(activity)
-            .setTitle("Android blocks notifications from Genesis")
-            .setMessage("Allow them for Genesis in Android's settings, so " + name + " can notify you.")
+            .setTitle("Android blocks notifications from " + appName())
+            .setMessage("Allow them for " + appName() + " in Android's settings, so " + name + " can notify you.")
             .setPositiveButton("Open settings", (d, w) -> openSettings(
                 new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.getPackageName())))
@@ -1831,7 +1894,7 @@ final class Shell implements Views.Listener, Ui.Actions {
     /** Some phones, such as restricted profiles and some vendor builds, lack a settings screen. */
     private void openSettings(Intent intent) {
         try { activity.startActivity(intent); }
-        catch (RuntimeException error) { showError("This phone has no settings screen for that. Open Android's settings for Genesis yourself."); }
+        catch (RuntimeException error) { showError("This phone has no settings screen for that. Open Android's settings for " + appName() + " yourself."); }
     }
 
     @Override public boolean separateSignInAvailable() { return WebViewSites.profilesSupported(); }
@@ -1890,6 +1953,25 @@ final class Shell implements Views.Listener, Ui.Actions {
     @Override public boolean debugLogExists(String appletId) { return DebugLog.exists(appletId); }
 
     @Override public void shareDebugLog(String appletId) { appletEvent("exportLog", appletId); }
+
+    /**
+     * The host exports the log as for sharing, and the router saves its answer to Downloads.
+     * Android 8 and 9 write the public folder only with the storage permission, asked here first.
+     */
+    @Override public void saveDebugLog(String appletId) {
+        if (Build.VERSION.SDK_INT >= 29) { exportToDownloads(appletId); return; }
+        String permission = android.Manifest.permission.WRITE_EXTERNAL_STORAGE;
+        if (activity.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) { exportToDownloads(appletId); return; }
+        owner.requestPermissions(new String[] { permission }, granted -> {
+            if (granted != null && granted.contains(permission)) exportToDownloads(appletId);
+            else android.widget.Toast.makeText(activity, appName() + " needs storage access to save to Downloads", android.widget.Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void exportToDownloads(String appletId) {
+        GenesisApp.runtime(activity).router.saveNextExport(appletId);
+        appletEvent("exportLog", appletId);
+    }
 
     /** The host deletes the files on its log thread and answers `logDeleted`, which refreshes the page. */
     @Override public void deleteDebugLog(String appletId) { appletEvent("deleteLog", appletId); }
@@ -1996,6 +2078,14 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     @Override public void storageSize(java.util.function.LongConsumer result) { owner.storageSize(result); }
 
+    @Override public boolean inAppDrawer(String appletId) { return GenesisApp.runtime(activity).drawer.has(appletId); }
+
+    @Override public boolean pinnedToHome(String appletId) { return Shortcuts.pinned(activity, appletId); }
+
+    @Override public void openConnections(String appletId) { connections.open(appletId); }
+
+    @Override public void openSite(String appletId, String url) { openUrl(url, appletId, false); }
+
     private void appletEvent(String type, String id) {
         try { owner.send(Bridge.event(type).put("appletId", id)); }
         catch (JSONException ignored) { /* Unreachable for string values. */ }
@@ -2050,7 +2140,8 @@ final class Shell implements Views.Listener, Ui.Actions {
             case HOME: menu("home"); return;
             case RELOAD: menu("reload"); return;
             case VIEW_WEBSITE: websiteChosen = true; menu("viewWebsite"); return;
-            case INFO: if (appletId != null) manage.info(appletId); return;
+            case INFO: if (appletId != null) openSettings(MainActivity.SETTINGS_INFO, appletId); return;
+            case REPORT: if (appletId != null) openSettings(MainActivity.SETTINGS_REPORT, appletId); return;
             case SERVICES: if (appletId != null) connections.open(appletId); return;
             case OPEN_IN_BROWSER: { String url = revealedUrl(); if (url != null) openExternal(url); return; }
             case COPY_LINK: { String url = revealedUrl(); if (url != null) tokens.copy("Link", url); return; }

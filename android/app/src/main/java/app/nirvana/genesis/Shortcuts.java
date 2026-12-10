@@ -47,6 +47,18 @@ final class Shortcuts {
         return shortcutId != null && shortcutId.startsWith(PREFIX) && shortcutId.length() > PREFIX.length() ? shortcutId.substring(PREFIX.length()) : null;
     }
 
+    /** Whether the launcher holds a pinned shortcut of the applet. */
+    static boolean pinned(Context context, String appletId) {
+        try {
+            for (ShortcutInfoCompat info : ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)) {
+                if ((PREFIX + appletId).equals(info.getId())) return true;
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "pinned shortcuts unavailable", e);
+        }
+        return false;
+    }
+
     private static ShortcutInfoCompat.Builder shortcut(Context context, String appletId, String name, String accent, String icon) {
         Intent intent = new Intent(context, AppletEntryActivity.class).setAction(Router.OPEN_APPLET)
             .setData(Router.appletIntent(context, appletId).getData());
@@ -117,7 +129,7 @@ final class Shortcuts {
                 ShortcutManagerCompat.enableShortcuts(app, current);
                 ShortcutManagerCompat.updateShortcuts(app, current);
             }
-            if (!incompatible.isEmpty()) ShortcutManagerCompat.disableShortcuts(app, incompatible, "Needs an update in Genesis");
+            if (!incompatible.isEmpty()) ShortcutManagerCompat.disableShortcuts(app, incompatible, "Needs an update in " + app.getString(R.string.app_name));
             if (!removed.isEmpty()) ShortcutManagerCompat.disableShortcuts(app, removed, "This applet was removed");
             // A dynamic shortcut of an applet that is gone or cannot run leaves the launcher's list.
             List<String> stale = new ArrayList<>();

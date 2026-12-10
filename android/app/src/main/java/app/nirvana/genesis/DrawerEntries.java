@@ -49,6 +49,9 @@ final class DrawerEntries {
         }
     }
 
+    /** Whether the build gave the applet a drawer entry. */
+    boolean has(String appletId) { return appletId != null && aliases().containsKey(appletId); }
+
     private Map<String, ComponentName> aliases() {
         if (aliases != null) return aliases;
         aliases = new HashMap<>();
