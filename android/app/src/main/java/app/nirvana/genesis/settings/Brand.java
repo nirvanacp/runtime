@@ -269,6 +269,20 @@ public final class Brand {
         return view;
     }
 
+    /** A span that sets a typeface inside a text, for bold lead-ins and inline code. */
+    public static final class FontSpan extends android.text.style.MetricAffectingSpan {
+        private final Typeface typeface;
+
+        public FontSpan(Typeface typeface) { this.typeface = typeface; }
+
+        @Override public void updateMeasureState(android.text.TextPaint paint) { paint.setTypeface(typeface); }
+
+        @Override public void updateDrawState(android.text.TextPaint paint) { paint.setTypeface(typeface); }
+    }
+
+    /** A Manrope span at a weight. */
+    public static FontSpan weight(Context context, int weight) { return new FontSpan(manrope(context, weight)); }
+
     /** A heading for screen readers. */
     public static TextView heading(Context context, CharSequence value, Style style) {
         TextView view = text(context, value, style, INK);
