@@ -478,7 +478,7 @@ public final class Visuals {
             head.addView(tile, layout);
         }
         TextView heading = Brand.text(context, title, Brand.Style.SHEET_TITLE, Color.WHITE);
-        heading.setAccessibilityHeading(true);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true);
         head.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         if (trailing != null) head.addView(trailing);
         banner.addView(head);
@@ -679,7 +679,7 @@ public final class Visuals {
             TextView view;
             if (line.startsWith("#")) {
                 view = Brand.text(context, inline(context, line.replaceFirst("^#+\\s*", "")), Brand.Style.BODY_STRONG, Brand.INK);
-                view.setAccessibilityHeading(true);
+                androidx.core.view.ViewCompat.setAccessibilityHeading(view, true);
                 view.setPadding(0, Brand.dp(context, 10), 0, Brand.dp(context, 2));
             } else if (line.matches("^\\d+[.)]\\s.*")) {
                 String number = line.substring(0, line.indexOf(' '));

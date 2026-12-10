@@ -223,7 +223,7 @@ public final class Controls {
             lock.setLayoutParams(new LinearLayout.LayoutParams(Brand.dp(context, 16), Brand.dp(context, 16)));
             row.accessory(lock);
             toggle.setEnabled(false);
-            row.state(lockedReason);
+            if (!lockedReason.equals(subtitle)) row.state(lockedReason);
         }
         row.accessory(toggle);
         row.role("android.widget.Switch", checked);

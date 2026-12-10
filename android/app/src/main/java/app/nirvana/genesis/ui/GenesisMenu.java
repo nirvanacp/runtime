@@ -37,7 +37,7 @@ public final class GenesisMenu {
         LinearLayout text = ui.column();
         String version = entry == null ? null : Ui.str(entry, "version");
         TextView title = t.text(name + (version != null ? "  " + version : ""), Tokens.Type.TITLE_MEDIUM, t.onChrome);
-        title.setAccessibilityHeading(true);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(title, true);
         text.addView(title);
         String host = url == null ? null : Uri.parse(url).getHost();
         if (host != null) {

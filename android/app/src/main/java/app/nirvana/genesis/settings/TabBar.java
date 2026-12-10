@@ -72,7 +72,12 @@ public final class TabBar extends LinearLayout {
         item.root.addView(holder, new LinearLayout.LayoutParams(Brand.dp(context, 64), Brand.dp(context, 32)));
         item.label = Brand.text(context, tab.label, Brand.Style.TAB, Brand.MUTED);
         item.label.setSingleLine(true);
-        LinearLayout.LayoutParams labelLayout = new LinearLayout.LayoutParams(-2, -2);
+        // Five labels share the bar: past 1.3x font scale "Assistant" no longer fits, and each tab's description reads its full name.
+        float scale = Math.min(context.getResources().getConfiguration().fontScale, 1.3f);
+        item.label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, Brand.Style.TAB.size * scale);
+        item.label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        item.label.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams labelLayout = new LinearLayout.LayoutParams(-1, -2);
         labelLayout.topMargin = Brand.dp(context, 2);
         item.root.addView(item.label, labelLayout);
         item.root.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);

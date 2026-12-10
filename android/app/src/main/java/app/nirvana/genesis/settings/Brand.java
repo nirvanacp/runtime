@@ -262,9 +262,13 @@ public final class Brand {
         view.setTextColor(color);
     }
 
-    /** A text view limited to {@code lines} lines, ending in an ellipsis. */
+    /**
+     * A text view limited to {@code lines} lines, ending in an ellipsis. A limit of two or more grows with
+     * the font scale, so large text wraps further instead of cutting a sentence short; one line stays one.
+     */
     public static TextView lines(TextView view, int lines) {
-        view.setMaxLines(lines);
+        float scale = view.getResources().getConfiguration().fontScale;
+        view.setMaxLines(lines > 1 && scale > 1f ? (int) Math.ceil(lines * scale) : lines);
         view.setEllipsize(TextUtils.TruncateAt.END);
         return view;
     }
@@ -286,7 +290,7 @@ public final class Brand {
     /** A heading for screen readers. */
     public static TextView heading(Context context, CharSequence value, Style style) {
         TextView view = text(context, value, style, INK);
-        view.setAccessibilityHeading(true);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(view, true);
         return view;
     }
 

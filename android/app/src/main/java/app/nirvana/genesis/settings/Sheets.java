@@ -33,7 +33,7 @@ public final class Sheets {
         column.addView(new BottomSheetDragHandleView(context));
         if (title != null) {
             TextView heading = Brand.text(context, title, Brand.Style.SHEET_TITLE, Brand.INK);
-            heading.setAccessibilityHeading(true);
+            androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true);
             heading.setPadding(Brand.dp(context, 20), 0, Brand.dp(context, 20), Brand.dp(context, 8));
             column.addView(heading);
         }

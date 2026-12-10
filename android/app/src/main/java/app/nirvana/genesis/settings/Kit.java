@@ -183,16 +183,30 @@ public final class Kit {
         bar.setMinimumHeight(Brand.dp(context, 52));
         int side = Brand.dp(context, 8);
         bar.setPadding(side, Brand.dp(context, 4), side, Brand.dp(context, 4));
-        if (back != null) bar.addView(backLink(context, parent, back), new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
         TextView text = Brand.heading(context, title, Brand.Style.BAR_TITLE);
         Brand.lines(text, 1);
         text.setGravity(Gravity.CENTER);
+        LinearLayout end = horizontal(context);
+        for (View view : trailing) if (view != null) end.addView(view);
+        if (Brand.fontScale(context) > 1.3f) {
+            // Large text outgrows the fixed room beside a centered title: lay the bar out as a row instead,
+            // the title taking what the back link and buttons leave and wrapping once.
+            LinearLayout row = horizontal(context);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            if (back != null) row.addView(backLink(context, parent, back));
+            text.setMaxLines(2);
+            LinearLayout.LayoutParams titleLayout = new LinearLayout.LayoutParams(0, -2, 1);
+            titleLayout.setMargins(Brand.dp(context, 4), 0, Brand.dp(context, 4), 0);
+            row.addView(text, titleLayout);
+            row.addView(end);
+            bar.addView(row, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
+            return bar;
+        }
+        if (back != null) bar.addView(backLink(context, parent, back), new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
         FrameLayout.LayoutParams titleLayout = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
         int room = Brand.dp(context, 96);
         titleLayout.setMargins(room, 0, room, 0);
         bar.addView(text, titleLayout);
-        LinearLayout end = horizontal(context);
-        for (View view : trailing) if (view != null) end.addView(view);
         bar.addView(end, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
         return bar;
     }
@@ -294,7 +308,7 @@ public final class Kit {
         LinearLayout header = horizontal(context);
         header.setPadding(Brand.dp(context, 32), Brand.dp(context, 22), Brand.dp(context, trailing instanceof TextView && trailing.isClickable() ? 20 : 32), Brand.dp(context, 8));
         TextView text = Brand.text(context, label, Brand.Style.SECTION, Brand.MUTED);
-        text.setAccessibilityHeading(true);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(text, true);
         header.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
         if (trailing != null) header.addView(trailing);
         if (trailing != null && trailing.isClickable()) header.setPadding(header.getPaddingLeft(), Brand.dp(context, 10), header.getPaddingRight(), 0);
@@ -818,7 +832,7 @@ public final class Kit {
         if (type != null) row.state(type);
         RowLayout built = row.build();
         Brand.style(built.title(), Brand.Style.SUBTITLE, Brand.INK);
-        built.title().setMaxLines(2);
+        Brand.lines(built.title(), 2);
         built.setMinimumHeight(Brand.dp(context, 56));
         return built;
     }
