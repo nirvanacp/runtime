@@ -67,6 +67,8 @@ public final class Screens {
             case Issues: return FactoryScreens::issues;
             case Issue: return FactoryScreens::issue;
             case Assistant: return AssistantScreens::home;
+            case AssistantDraft: return AssistantScreens::draft;
+            case AssistantFeature: return AssistantScreens::feature;
             case You: return YouScreens::home;
             case Welcome: return WelcomeScreens::welcome;
             default: return null;

@@ -944,6 +944,28 @@ final class Shell implements Views.Listener, Ui.Actions {
         catch (RuntimeException error) { activity.moveTaskToBack(true); }
     }
 
+    /**
+     * Opens a Nirvana Settings page for an applet ("info" or "report") from the Genesis menu. An
+     * applet window starts the manager with the request as extras; the manager window shows its
+     * launcher and goes there itself.
+     */
+    private void openSettings(String page, String id) {
+        if (window == null) {
+            if (settingsApp == null) return;
+            settingsApp.openLink(page, id);
+            menu("home");
+            return;
+        }
+        Intent intent = new Intent(activity, MainActivity.class).putExtra(MainActivity.EXTRA_SETTINGS, page).putExtra(MainActivity.EXTRA_SETTINGS_APPLET, id);
+        try { activity.startActivity(intent); }
+        catch (RuntimeException error) { activity.moveTaskToBack(true); }
+    }
+
+    /** A deep link into Nirvana Settings the manager received; it shows once the launcher does. */
+    void openSettingsLink(String page, String id) {
+        if (settingsApp != null) settingsApp.openLink(page, id);
+    }
+
     /** Update checks from the Updates page answer with a short toast; anything else gets a dialog. */
     void showInfo(String title, String message) {
         erasingDone();
@@ -2150,7 +2172,8 @@ final class Shell implements Views.Listener, Ui.Actions {
             case HOME: menu("home"); return;
             case RELOAD: menu("reload"); return;
             case VIEW_WEBSITE: websiteChosen = true; menu("viewWebsite"); return;
-            case INFO: if (appletId != null) manage.info(appletId); return;
+            case INFO: if (appletId != null) openSettings(MainActivity.SETTINGS_INFO, appletId); return;
+            case REPORT: if (appletId != null) openSettings(MainActivity.SETTINGS_REPORT, appletId); return;
             case SERVICES: if (appletId != null) connections.open(appletId); return;
             case OPEN_IN_BROWSER: { String url = revealedUrl(); if (url != null) openExternal(url); return; }
             case COPY_LINK: { String url = revealedUrl(); if (url != null) tokens.copy("Link", url); return; }

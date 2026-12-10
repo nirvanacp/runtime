@@ -40,6 +40,8 @@ public final class SettingsApp {
     private Screen screen;
     private float fontScale;
     private boolean shown;
+    /** A deep link that arrived before the first render: {page, appletId}. */
+    private String[] pendingLink;
 
     public SettingsApp(Activity activity, Ui ui) {
         this.activity = activity;
@@ -83,9 +85,35 @@ public final class SettingsApp {
             data.invalidate();
             nav.show();
             if (!previews.welcomed()) nav.push(Route.of(Route.Name.Welcome));
+            if (pendingLink != null) {
+                String[] link = pendingLink;
+                pendingLink = null;
+                openLink(link[0], link[1]);
+            }
             return;
         }
         refresh();
+    }
+
+    /**
+     * Shows a page for an applet from the Genesis menu: "info" opens its page on the Applets tab,
+     * "report" a new issue draft for it on the Assistant tab. Back goes up to the tab's home. A
+     * link before the first render waits for it; an unknown applet only shows the tab.
+     */
+    public void openLink(String page, String appletId) {
+        if (!shown) {
+            pendingLink = new String[] {page, appletId};
+            return;
+        }
+        if (nav.modal() && nav.top().name == Route.Name.Welcome) return;
+        boolean known = data.applet(appletId) != null;
+        if ("report".equals(page)) {
+            nav.restore(Nav.Tab.ASSISTANT, Route.of(Route.Name.AssistantDraft).applet(known ? appletId : null));
+        } else if (known) {
+            nav.restore(Nav.Tab.APPLETS, Route.of(Route.Name.AppletDetail).applet(appletId));
+        } else {
+            nav.restore(Nav.Tab.APPLETS);
+        }
     }
 
     /** New host data: re-read it and rebuild the visible screen; the others rebuild when shown. */

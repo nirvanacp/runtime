@@ -611,6 +611,19 @@ public final class DemoData {
         return list;
     }
 
+    /** (P) The canned AI-drafting exchange: the user's words and the assistant's draft. */
+    public static String[] aiDraft(String appletName, boolean feature) {
+        if (feature) {
+            return new String[] {"I want saved stories grouped by week",
+                "Here's a draft for " + appletName + ": \"Group Saved stories by week\". As a reader, I want my saved stories grouped under week "
+                    + "headings, so I can find what I saved around a given time. Acceptance: headings like \"This week\", newest first; "
+                    + "the home feed is unchanged."};
+        }
+        return new String[] {"Upvoting on a story page does nothing",
+            "I found an input failure in the logs: vote → NOT_FOUND at 14:02. I've drafted \"Upvote fails with NOT_FOUND on item pages\" for "
+                + appletName + ", with the steps and the log lines attached."};
+    }
+
     static String capitalize(String text) {
         if (text == null || text.isEmpty()) return text;
         return Character.toUpperCase(text.charAt(0)) + text.substring(1);

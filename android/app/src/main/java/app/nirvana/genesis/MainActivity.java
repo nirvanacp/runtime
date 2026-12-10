@@ -24,6 +24,9 @@ public final class MainActivity extends WindowActivity {
     private static final int PICK_APPLET_FILE = 46000;
     /** The applet a shortcut or drawer entry asked for while offline; the manager opens it as Home does. */
     static final String EXTRA_OFFLINE = "offlineApplet";
+    /** A Nirvana Settings page to show for an applet, from the Genesis menu: {@link #SETTINGS_INFO} or {@link #SETTINGS_REPORT}. */
+    static final String EXTRA_SETTINGS = "settingsPage", EXTRA_SETTINGS_APPLET = "settingsApplet";
+    static final String SETTINGS_INFO = "info", SETTINGS_REPORT = "report";
 
     @Override String window() { return null; }
 
@@ -56,6 +59,13 @@ public final class MainActivity extends WindowActivity {
             setIntent(new Intent(this, MainActivity.class));
             // Any app can start this window, so the extra only ever shows the notice, never opens the applet.
             if (!Shell.opensNow(this, offline)) shell.openApplet(offline);
+            return;
+        }
+        String page = intent.getStringExtra(EXTRA_SETTINGS), pageApplet = intent.getStringExtra(EXTRA_SETTINGS_APPLET);
+        if (page != null && pageApplet != null) {
+            setIntent(new Intent(this, MainActivity.class));
+            // Any app can start this window, so the extras only ever navigate within Settings.
+            shell.openSettingsLink(page, pageApplet);
             return;
         }
         List<Uri> uris = new ArrayList<>();

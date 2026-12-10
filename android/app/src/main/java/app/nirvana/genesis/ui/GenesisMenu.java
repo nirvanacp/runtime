@@ -16,7 +16,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
  * Copy link), Service connections when the applet declares any, and Applet info.
  */
 public final class GenesisMenu {
-    public enum Action { HOME, RELOAD, VIEW_WEBSITE, OPEN_IN_BROWSER, COPY_LINK, SERVICES, INFO }
+    public enum Action { HOME, RELOAD, VIEW_WEBSITE, OPEN_IN_BROWSER, COPY_LINK, SERVICES, INFO, REPORT }
 
     public interface Listener { void onMenuAction(Action action); }
 
@@ -74,6 +74,7 @@ public final class GenesisMenu {
             column.addView(row(ui, dialog, listener, R.drawable.ic_services, "Service connections", null, Action.SERVICES));
         }
         column.addView(row(ui, dialog, listener, R.drawable.ic_info, "Applet info", "Version, sites, data and removal", Action.INFO));
+        column.addView(row(ui, dialog, listener, R.drawable.ns_bug, "Report a problem", "Draft an issue for this applet's repository", Action.REPORT));
         View bottom = new View(ui.activity);
         column.addView(bottom, new LinearLayout.LayoutParams(1, t.dp(12)));
 
