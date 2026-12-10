@@ -117,7 +117,7 @@ final class Shortcuts {
                 ShortcutManagerCompat.enableShortcuts(app, current);
                 ShortcutManagerCompat.updateShortcuts(app, current);
             }
-            if (!incompatible.isEmpty()) ShortcutManagerCompat.disableShortcuts(app, incompatible, "Needs an update in Genesis");
+            if (!incompatible.isEmpty()) ShortcutManagerCompat.disableShortcuts(app, incompatible, "Needs an update in " + app.getString(R.string.app_name));
             if (!removed.isEmpty()) ShortcutManagerCompat.disableShortcuts(app, removed, "This applet was removed");
             // A dynamic shortcut of an applet that is gone or cannot run leaves the launcher's list.
             List<String> stale = new ArrayList<>();

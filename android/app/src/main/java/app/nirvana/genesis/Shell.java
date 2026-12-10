@@ -1364,8 +1364,8 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     private void showAndroidSettings(List<String> permissions) {
         show(new MaterialAlertDialogBuilder(activity)
-            .setTitle("Android blocks Genesis from using your " + permissionNames(permissions))
-            .setMessage("Allow it for Genesis in Android's settings, under Permissions.")
+            .setTitle("Android blocks " + appName() + " from using your " + permissionNames(permissions))
+            .setMessage("Allow it for " + appName() + " in Android's settings, under Permissions.")
             .setPositiveButton("Open settings", (d, w) -> openSettings(
                 new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", activity.getPackageName(), null))))
@@ -1884,7 +1884,7 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     @Override public void addToHomeScreen(String appletId) {
         GenesisApp.runtime(activity).shortcuts.pin(activity, ui.entry(appletId),
-            () -> showInfo("Add to home screen", "Your launcher can't add icons. Open the applet from Genesis."));
+            () -> showInfo("Add to home screen", "Your launcher can't add icons. Open the applet from " + appName() + "."));
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1915,10 +1915,13 @@ final class Shell implements Views.Listener, Ui.Actions {
         if (!androidx.core.app.NotificationManagerCompat.from(activity).areNotificationsEnabled()) showNotificationSettings(entry.optString("name"));
     }
 
+    /** The launcher label (Nirvana Settings, or Nirvana Settings Dev), as Android's own settings show it. */
+    private String appName() { return activity.getString(R.string.app_name); }
+
     private void showNotificationSettings(String name) {
         show(new MaterialAlertDialogBuilder(activity)
-            .setTitle("Android blocks notifications from Genesis")
-            .setMessage("Allow them for Genesis in Android's settings, so " + name + " can notify you.")
+            .setTitle("Android blocks notifications from " + appName())
+            .setMessage("Allow them for " + appName() + " in Android's settings, so " + name + " can notify you.")
             .setPositiveButton("Open settings", (d, w) -> openSettings(
                 new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.getPackageName())))
@@ -1928,7 +1931,7 @@ final class Shell implements Views.Listener, Ui.Actions {
     /** Some phones, such as restricted profiles and some vendor builds, lack a settings screen. */
     private void openSettings(Intent intent) {
         try { activity.startActivity(intent); }
-        catch (RuntimeException error) { showError("This phone has no settings screen for that. Open Android's settings for Genesis yourself."); }
+        catch (RuntimeException error) { showError("This phone has no settings screen for that. Open Android's settings for " + appName() + " yourself."); }
     }
 
     @Override public boolean separateSignInAvailable() { return WebViewSites.profilesSupported(); }
@@ -1998,7 +2001,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         if (activity.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) { exportToDownloads(appletId); return; }
         owner.requestPermissions(new String[] { permission }, granted -> {
             if (granted != null && granted.contains(permission)) exportToDownloads(appletId);
-            else android.widget.Toast.makeText(activity, "Genesis needs storage access to save to Downloads", android.widget.Toast.LENGTH_SHORT).show();
+            else android.widget.Toast.makeText(activity, appName() + " needs storage access to save to Downloads", android.widget.Toast.LENGTH_SHORT).show();
         });
     }
 
