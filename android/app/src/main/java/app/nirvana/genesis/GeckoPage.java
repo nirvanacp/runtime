@@ -403,11 +403,19 @@ final class GeckoPage implements WebsitePage {
         if (!revealed) closeDialog();
     }
 
+    /**
+     * Only an awake page is an active session. A running page that stayed active kept Gecko's
+     * frame clock going at the display's rate though nothing of it is drawn: the website's endless
+     * animations (loading placeholders, spinners) cost most of a core across the content, parent
+     * and GPU processes. An inactive session's document is hidden to the website: its scripts,
+     * requests and media go on, its timers fire at most about once a second, and its animations
+     * and frame callbacks stop. A killed page comes back unless it rests.
+     */
     @Override public void setActivity(String level) {
         if (level.equals(this.level)) return;
         this.level = level;
         if (!"resting".equals(level)) revive();
-        session.setActive(!"resting".equals(level));
+        session.setActive("awake".equals(level));
         view.setVisibility("awake".equals(level) ? View.VISIBLE : View.INVISIBLE);
     }
 
@@ -445,7 +453,7 @@ final class GeckoPage implements WebsitePage {
         if (!session.isOpen()) session.open(GeckoEngine.runtime(activity));
         view.setSession(session);
         session.getAccessibility().setView(page.isRevealed() ? view : null);
-        session.setActive(!"resting".equals(level));
+        session.setActive("awake".equals(level));
         session.setFocused(page.isRevealed());
         GeckoEngine.extension(activity, extension -> {
             if (!destroyed) session.getWebExtensionController().setMessageDelegate(extension, new Bridge(), "genesis");
