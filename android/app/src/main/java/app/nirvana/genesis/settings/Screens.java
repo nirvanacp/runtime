@@ -3,10 +3,12 @@ package app.nirvana.genesis.settings;
 import android.view.View;
 import app.nirvana.genesis.R;
 import app.nirvana.genesis.settings.data.Copy;
+import app.nirvana.genesis.settings.screens.AppletPage;
 import app.nirvana.genesis.settings.screens.AppletsScreens;
 import app.nirvana.genesis.settings.screens.AssistantScreens;
 import app.nirvana.genesis.settings.screens.DataScreens;
 import app.nirvana.genesis.settings.screens.FactoryScreens;
+import app.nirvana.genesis.settings.screens.SearchScreen;
 import app.nirvana.genesis.settings.screens.WelcomeScreens;
 import app.nirvana.genesis.settings.screens.YouScreens;
 
@@ -34,6 +36,13 @@ public final class Screens {
         switch (name) {
             case Main: return AppletsScreens::main;
             case AllApplets: return AppletsScreens::all;
+            case Search: return SearchScreen::search;
+            case AppletDetail: return AppletPage::detail;
+            case AppletRuntime: return AppletPage::runtime;
+            case AppletSites: return AppletPage::sites;
+            case AppletStorage: return AppletPage::storage;
+            case AppletVersion: return AppletPage::version;
+            case Uninstall: return AppletPage::uninstall;
             case Data: return DataScreens::home;
             case Factory: return FactoryScreens::home;
             case Assistant: return AssistantScreens::home;
