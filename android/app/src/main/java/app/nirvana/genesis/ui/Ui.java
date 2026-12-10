@@ -1,17 +1,11 @@
 package app.nirvana.genesis.ui;
 
 import android.app.Activity;
-import android.graphics.Color;
-import android.view.Gravity;
 import android.view.View;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import app.nirvana.genesis.SiteData;
-import com.google.android.material.bottomsheet.BottomSheetBehavior;
-import com.google.android.material.bottomsheet.BottomSheetDialog;
-import com.google.android.material.bottomsheet.BottomSheetDragHandleView;
 import java.text.DateFormat;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -24,8 +18,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * What every management screen shares: the tokens, the page stack, the user's actions the shell
- * forwards to the host, and the host's latest list of installed applets.
+ * What the shell's screens share, Nirvana Settings and the in-applet pages alike: the tokens, the
+ * page stack, the user's actions the shell forwards to the host, and the host's latest list of
+ * installed applets.
  */
 public final class Ui {
     /** User decisions the shell turns into host events or local work. */
@@ -34,8 +29,6 @@ public final class Ui {
         /** The user pressed the applet's icon: its website engine may start before the window opens. */
         void warmEngine(String appletId);
         void addFromRepository(String input);
-        /** Asks for a website link and opens it in the applet that uses that site. */
-        void openLink();
         void pickFile();
         /** `version` null is the newest compatible stable version. */
         void chooseCandidate(String appletId, String version);
@@ -181,23 +174,6 @@ public final class Ui {
         return text;
     }
 
-    /** A modal sheet over the current screen; the content scrolls when it is taller than the screen. */
-    public BottomSheetDialog sheet(View content) {
-        BottomSheetDialog dialog = new BottomSheetDialog(activity);
-        LinearLayout column = column();
-        column.setBackgroundColor(tokens.surface);
-        column.addView(new BottomSheetDragHandleView(activity));
-        column.addView(content);
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(column);
-        dialog.setContentView(scroll);
-        BottomSheetBehavior<?> behavior = dialog.getBehavior();
-        behavior.setSkipCollapsed(true);
-        behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
-        dialog.show();
-        return dialog;
-    }
-
     /** A centered column for the notice screens: icon, cause chip, headline, body. */
     public LinearLayout notice(View icon, String cause, String headline, String body) {
         LinearLayout column = column();
@@ -215,18 +191,6 @@ public final class Ui {
         return column;
     }
 
-    /** A tile with a centered check badge at its bottom end, for "installed". */
-    public View badgedTile(String name, int sizeDp) {
-        FrameLayout frame = new FrameLayout(activity);
-        frame.addView(tokens.tile(name, sizeDp, false, false), new FrameLayout.LayoutParams(tokens.dp(sizeDp), tokens.dp(sizeDp)));
-        View badge = tokens.circleIcon(app.nirvana.genesis.R.drawable.ic_check, tokens.onSuccessContainer, Color.WHITE, 30);
-        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(tokens.dp(30), tokens.dp(30), Gravity.BOTTOM | Gravity.END);
-        layout.setMargins(0, 0, -tokens.dp(8), -tokens.dp(8));
-        frame.addView(badge, layout);
-        frame.setClipChildren(false);
-        return frame;
-    }
-
     // -----------------------------------------------------------------------------------------
     // Values
 
@@ -235,6 +199,12 @@ public final class Ui {
         if (object == null || object.isNull(key)) return null;
         String value = object.optString(key, null);
         return value == null || value.isEmpty() ? null : value;
+    }
+
+    /** The entry offers an update, or its version was withdrawn or can't run on this Genesis. */
+    public static boolean hasUpdate(JSONObject entry) {
+        JSONObject update = entry.optJSONObject("update");
+        return update != null && (str(update, "version") != null || update.optBoolean("withdrawn") || str(update, "incompatible") != null);
     }
 
     /** "15 minutes", "hour", "2 hours" or "day", for "about every …". */

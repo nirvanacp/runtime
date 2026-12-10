@@ -23,7 +23,6 @@ import app.nirvana.genesis.settings.data.Models.ContextSlot;
 import app.nirvana.genesis.settings.data.Models.FailedInput;
 import app.nirvana.genesis.settings.data.Models.StorageBreakdown;
 import app.nirvana.genesis.ui.Connections;
-import app.nirvana.genesis.ui.Home;
 import app.nirvana.genesis.ui.Ui;
 import java.util.ArrayList;
 import java.util.List;
@@ -110,7 +109,7 @@ public final class AppletPage {
 
     /** "Version 0.4.0 · from github.com/owner/name". */
     private static String heroMeta(Applet applet) {
-        return applet.entry != null ? Home.versionLine(applet.entry) : applet.version;
+        return applet.entry != null ? Copy.versionLine(applet.entry) : applet.version;
     }
 
     /** The channel pill: Dev build, File, Bundled, or Releases; pre-release, branch and PR channels are previews. */

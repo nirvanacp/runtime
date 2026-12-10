@@ -135,7 +135,7 @@ public final class AddScreens {
      */
     public static boolean progress(Screen ctx, String message) {
         if (message == null) {
-            ctx.context.getMainExecutor().execute(() -> remove(ctx, add(CHECKING)));
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> remove(ctx, add(CHECKING)));
             return true;
         }
         if (message.startsWith("Reading ") && has(ctx, add())) return true;

@@ -90,6 +90,18 @@ final class Router {
         return flowWindow();
     }
 
+    /**
+     * The add, review and install pages are Nirvana Settings pages: when the flow's window is an
+     * applet's, the manager window takes the flow over and comes to the front.
+     */
+    private Shell settingsPage() {
+        Shell shell = flowPage();
+        if (shell == null || shell.window() == null || manager == null) return shell;
+        flowWindow = manager;
+        start(new Intent(runtime.app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        return manager;
+    }
+
     /** The flow's pages go back to the window that started it, else to the window in front. */
     private Shell flowWindow() { return flowWindow != null ? flowWindow : messageWindow(null); }
 
@@ -183,8 +195,8 @@ final class Router {
                 if (shell != null) shell.chooseApplet(command.getString("url"), command.getJSONArray("applets"), command.optBoolean("external"));
                 break;
             }
-            // Update review, version change and import pages belong to the window the user started
-            // them from: an applet's own Applet info page, or the manager's Add page.
+            // A flow's messages belong to the window the user started it from: a notice's update
+            // check in an applet window, or Nirvana Settings in the manager.
             case "showProgress": {
                 String message = command.isNull("message") ? null : command.optString("message", null);
                 Shell shell = message == null ? flowWindow() : flowPage();
@@ -196,9 +208,9 @@ final class Router {
                 }
                 break;
             }
-            case "showRepositoryApplets": { Shell shell = flowPage(); if (shell != null) shell.showRepositoryApplets(command); break; }
-            case "showImportReview": { Shell shell = flowPage(); if (shell != null) shell.showImportReview(command); break; }
-            case "showInstalled": { Shell shell = flowPage(); if (shell != null) shell.showInstalled(command); break; }
+            case "showRepositoryApplets": { Shell shell = settingsPage(); if (shell != null) shell.showRepositoryApplets(command); break; }
+            case "showImportReview": { Shell shell = settingsPage(); if (shell != null) shell.showImportReview(command); break; }
+            case "showInstalled": { Shell shell = settingsPage(); if (shell != null) shell.showInstalled(command); break; }
             case "serviceRequest": runtime.services.request(command); break;
             case "fetch": runtime.fetcher.fetch(command); break;
             case "wake": runtime.wake(command.getLong("delayMs")); break;

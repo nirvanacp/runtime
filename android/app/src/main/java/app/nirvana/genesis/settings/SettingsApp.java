@@ -96,9 +96,10 @@ public final class SettingsApp {
     }
 
     /**
-     * Shows a page for an applet from the Genesis menu: "info" opens its page on the Applets tab,
-     * "report" a new issue draft for it on the Assistant tab. Back goes up to the tab's home. A
-     * link before the first render waits for it; an unknown applet only shows the tab.
+     * Shows a page for an applet from its window: "info" opens its page on the Applets tab,
+     * "report" a new issue draft for it on the Assistant tab, "updates" the Updates page, and
+     * "version" its page with the versions of its repository to choose from. Back goes up to the
+     * tab's home. A link before the first render waits for it; an unknown applet only shows the tab.
      */
     public void openLink(String page, String appletId) {
         if (!shown) {
@@ -106,9 +107,15 @@ public final class SettingsApp {
             return;
         }
         if (nav.modal() && nav.top().name == Route.Name.Welcome) return;
-        boolean known = data.applet(appletId) != null;
+        Applet applet = data.applet(appletId);
+        boolean known = applet != null;
         if ("report".equals(page)) {
             nav.restore(Nav.Tab.ASSISTANT, Route.of(Route.Name.AssistantDraft).applet(known ? appletId : null));
+        } else if ("updates".equals(page)) {
+            nav.restore(Nav.Tab.APPLETS, Route.of(Route.Name.Updates));
+        } else if ("version".equals(page) && known && applet.entry != null) {
+            nav.restore(Nav.Tab.APPLETS, Route.of(Route.Name.AppletDetail).applet(appletId));
+            changeVersion(applet.entry);
         } else if (known) {
             nav.restore(Nav.Tab.APPLETS, Route.of(Route.Name.AppletDetail).applet(appletId));
         } else {

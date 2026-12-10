@@ -40,6 +40,21 @@ public final class Copy {
         return text == null ? code : text + " (" + code + ")";
     }
 
+    /** "Version 1.2.0 · from github.com/owner/name", from a launcher entry. */
+    public static String versionLine(org.json.JSONObject entry) {
+        String version = Ui.str(entry, "version");
+        String from;
+        switch (entry.optString("sourceKind")) {
+            case "github": from = "from github.com/" + entry.optString("repository", Ui.sourceText(Ui.str(entry, "source"))); break;
+            case "file": from = "from a file"; break;
+            case "bundled": from = "bundled with Genesis"; break;
+            case "dev": from = "development build"; break;
+            default: from = Ui.str(entry, "source") == null ? "" : "from " + Ui.sourceText(Ui.str(entry, "source"));
+        }
+        if (version == null) return from.isEmpty() ? from : Character.toUpperCase(from.charAt(0)) + from.substring(1);
+        return "Version " + version + (from.isEmpty() ? "" : " · " + from);
+    }
+
     /** The channel an installed applet is on, from its source kind: Dev build, File, Bundled or Releases. */
     public static String channel(String sourceKind) {
         if ("dev".equals(sourceKind)) return "Dev build";

@@ -24,9 +24,12 @@ public final class MainActivity extends WindowActivity {
     private static final int PICK_APPLET_FILE = 46000;
     /** The applet a shortcut or drawer entry asked for while offline; the manager opens it as Home does. */
     static final String EXTRA_OFFLINE = "offlineApplet";
-    /** A Nirvana Settings page to show for an applet, from the Genesis menu: {@link #SETTINGS_INFO} or {@link #SETTINGS_REPORT}. */
+    /**
+     * A Nirvana Settings page to show for an applet, from its window: {@link #SETTINGS_INFO},
+     * {@link #SETTINGS_REPORT}, {@link #SETTINGS_UPDATES} or {@link #SETTINGS_VERSION}.
+     */
     static final String EXTRA_SETTINGS = "settingsPage", EXTRA_SETTINGS_APPLET = "settingsApplet";
-    static final String SETTINGS_INFO = "info", SETTINGS_REPORT = "report";
+    static final String SETTINGS_INFO = "info", SETTINGS_REPORT = "report", SETTINGS_UPDATES = "updates", SETTINGS_VERSION = "version";
 
     @Override String window() { return null; }
 

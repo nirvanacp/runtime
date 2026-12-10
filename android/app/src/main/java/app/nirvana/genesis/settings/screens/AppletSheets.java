@@ -13,8 +13,8 @@ import app.nirvana.genesis.settings.Screen;
 import app.nirvana.genesis.settings.Sheets;
 import app.nirvana.genesis.settings.Status;
 import app.nirvana.genesis.settings.Visuals;
+import app.nirvana.genesis.settings.data.Copy;
 import app.nirvana.genesis.settings.data.Models.Applet;
-import app.nirvana.genesis.ui.Home;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 
 /**
@@ -78,7 +78,7 @@ public final class AppletSheets {
             new LinearLayout.LayoutParams(Brand.dp(ctx.context, 48), Brand.dp(ctx.context, 48)));
         LinearLayout text = Kit.vertical(ctx.context);
         text.addView(Brand.heading(ctx.context, applet.name, Brand.Style.SHEET_TITLE));
-        String line = applet.entry != null ? Home.versionLine(applet.entry) : applet.version;
+        String line = applet.entry != null ? Copy.versionLine(applet.entry) : applet.version;
         text.addView(Brand.text(ctx.context, line, Brand.Style.SUBTITLE, Brand.MUTED));
         if (applet.incompatible) {
             LinearLayout.LayoutParams pill = new LinearLayout.LayoutParams(-2, -2);
