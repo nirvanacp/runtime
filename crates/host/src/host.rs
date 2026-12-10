@@ -923,6 +923,7 @@ impl Host {
                 self.documents.reserve_generation(&view);
                 if let Some(context) = self.context_mut(&view.applet_id, id) {
                     context.navigating_since = Some(now);
+                    context.has_data = false;
                 }
             }
         }

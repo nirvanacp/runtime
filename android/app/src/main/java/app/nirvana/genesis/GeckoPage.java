@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import app.nirvana.genesis.ui.Ui;
@@ -67,6 +68,8 @@ final class GeckoPage implements WebsitePage {
     private WebExtension.Port port;
     /** Whether `port`'s document is on a declared origin, so the agent runs there and may message. */
     private boolean bound;
+    /** Whether the shell shows this page, as `setRevealed` last said; the bridge lifts its block while it is. */
+    private boolean revealed;
     private String url;
     private History history = new History(-1, 0, List.of());
     /** A document started loading since the last commit, so the next commit is a new document. */
@@ -367,23 +370,80 @@ final class GeckoPage implements WebsitePage {
 
     @Override public String userAgent() { return GeckoSession.getDefaultUserAgent(); }
 
-    @Override public void input(JSONArray events) throws Input.Refused { Input.dispatch(view, events); }
+    /**
+     * Gecko refuses full screen to a document that is not focused, and a hidden context is not, so
+     * input to a hidden context holding a fullscreen grant focuses it first. The focus goes back
+     * when the grant runs out unused, or when its full screen ends.
+     */
+    @Override public void input(JSONArray events) throws Input.Refused {
+        if (!revealed && SitePolicy.granted(page, SitePolicy.FULLSCREEN)) {
+            session.setFocused(true);
+            main.removeCallbacks(unfocus);
+            main.postDelayed(unfocus, Math.max(0, page.grantUntil - SystemClock.uptimeMillis()));
+        }
+        Input.dispatch(view, events);
+    }
 
-    /** A hidden page loses focus, its page tree for accessibility services and its open dialog. */
+    /** Takes back the focus a fullscreen grant lent a hidden context, unless it is full screen. */
+    private final Runnable unfocus = this::unfocus;
+
+    private void unfocus() { if (!destroyed && !revealed && fullParent == null) session.setFocused(false); }
+
+    /** A hidden page loses focus, its page tree for accessibility services and its open dialog; the bridge hears the new state. */
     @Override public void setRevealed(boolean revealed) {
+        this.revealed = revealed;
         if (revealed) revive();
         if (!revealed) view.clearFocus();
         session.setFocused(revealed);
+        if (port != null) {
+            try { port.postMessage(new JSONObject().put("type", "revealed").put("revealed", revealed)); }
+            catch (JSONException ignored) { /* Unreachable for a boolean value. */ }
+        }
         session.getAccessibility().setView(revealed ? view : null);
         if (!revealed) closeDialog();
     }
 
+    /**
+     * Only an awake page is an active session. A running page that stayed active kept Gecko's
+     * frame clock going at the display's rate though nothing of it is drawn: the website's endless
+     * animations (loading placeholders, spinners) cost most of a core across the content, parent
+     * and GPU processes. An inactive session's document is hidden to the website: its scripts,
+     * requests and media go on, its timers fire at most about once a second, and its animations
+     * and frame callbacks stop. A killed page comes back unless it rests.
+     */
     @Override public void setActivity(String level) {
         if (level.equals(this.level)) return;
         this.level = level;
         if (!"resting".equals(level)) revive();
-        session.setActive(!"resting".equals(level));
+        session.setActive("awake".equals(level));
         view.setVisibility("awake".equals(level) ? View.VISIBLE : View.INVISIBLE);
+        main.removeCallbacks(dropSurface);
+        if ("awake".equals(level)) surface(true);
+        else main.postDelayed(dropSurface, SURFACE_LINGER_MS);
+    }
+
+    /**
+     * How long a page that stopped being awake keeps its drawing surface. Gecko's compositor goes
+     * on drawing the last frame it got for as long as it has a surface: when that frame holds one
+     * of the website's endless animations (a spinner, a loading placeholder), the GPU process
+     * draws it at the display's rate though the session is inactive and the page is covered,
+     * most of a core. Android before 12 keeps a SurfaceView's surface while only an ancestor is
+     * invisible, so the surface view itself is hidden, which pauses the compositor. The wait keeps
+     * a page that wakes again within moments from making its surface anew each time.
+     */
+    private static final long SURFACE_LINGER_MS = 3000;
+
+    private final Runnable dropSurface = this::dropSurface;
+
+    private void dropSurface() {
+        if (!destroyed && !revealed && fullParent == null && !"awake".equals(level)) surface(false);
+    }
+
+    private void surface(boolean shown) {
+        for (int i = 0; i < view.getChildCount(); i++) {
+            View child = view.getChildAt(i);
+            if (child instanceof android.view.SurfaceView) child.setVisibility(shown ? View.VISIBLE : View.INVISIBLE);
+        }
     }
 
     /**
@@ -420,7 +480,7 @@ final class GeckoPage implements WebsitePage {
         if (!session.isOpen()) session.open(GeckoEngine.runtime(activity));
         view.setSession(session);
         session.getAccessibility().setView(page.isRevealed() ? view : null);
-        session.setActive(!"resting".equals(level));
+        session.setActive("awake".equals(level));
         session.setFocused(page.isRevealed());
         GeckoEngine.extension(activity, extension -> {
             if (!destroyed) session.getWebExtensionController().setMessageDelegate(extension, new Bridge(), "genesis");
@@ -521,7 +581,7 @@ final class GeckoPage implements WebsitePage {
         switch (message.optString("type")) {
             case "hello" -> {
                 if (!bound) return;
-                try { port.postMessage(new JSONObject().put("type", "start").put("code", startScript)); }
+                try { port.postMessage(new JSONObject().put("type", "start").put("revealed", revealed).put("code", startScript)); }
                 catch (JSONException ignored) { /* Unreachable for string values. */ }
             }
             case "message" -> {
@@ -789,6 +849,7 @@ final class GeckoPage implements WebsitePage {
         page.fullScreen = false;
         ViewGroup parent = fullParent;
         fullParent = null;
+        if (!destroyed) session.setFocused(revealed);
         if (parent == null || destroyed) return;
         if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
         view.setBackground(null);

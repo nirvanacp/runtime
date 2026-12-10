@@ -462,8 +462,11 @@ final class Shell implements Views.Listener, Ui.Actions {
         if (revealedPage != null && revealedPage != page) cover(false);
         if (revealedPage == page) { bar.setTitle(title); return; }
         if (DebugLog.any) DebugLog.log(ref.optString("appletId"), "context.reveal", "role", ref.optString("role"));
+        // A hidden context's video may be full screen over the applet: its view is in the
+        // full-screen frame then, so the video closes and the view is back before it moves.
+        closeCustomView();
         View view = page.tab.view();
-        sources.removeView(view);
+        detach(view);
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
@@ -544,8 +547,9 @@ final class Shell implements Views.Listener, Ui.Actions {
     /** Hides the website layer, unless another page is revealed, and puts the page back with the hidden contexts. */
     @SuppressLint("AccessibilityFocus")
     private void returnToSources(Views.Page page) {
+        if (customView != null && customView.page == page) closeCustomView();
         View view = page.tab.view();
-        revealed.removeView(view);
+        detach(view);
         if (revealedPage == null) {
             revealed.setVisibility(View.GONE);
             bar.setVisibility(View.GONE);
@@ -555,6 +559,11 @@ final class Shell implements Views.Listener, Ui.Actions {
         // The page stays awake under the applet until the host sends its next level.
         if (pages.containsValue(page)) sources.addView(view, new FrameLayout.LayoutParams(-1, -1));
         menu.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+    }
+
+    /** Takes the view out of whichever container holds it, so the next `addView` cannot find it with a parent. */
+    private static void detach(View view) {
+        if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
     }
 
     /** Whether the user's animator duration scale lets views move; at 0 every reveal and cover is instant. */

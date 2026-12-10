@@ -72,8 +72,8 @@ android {
         applicationId = providers.gradleProperty("genesis.applicationId").getOrElse("app.nirvana.genesis")
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.3.1"
+        versionCode = 4
+        versionName = "0.4.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

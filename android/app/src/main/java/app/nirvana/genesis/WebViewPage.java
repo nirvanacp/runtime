@@ -179,6 +179,10 @@ final class WebViewPage implements WebsitePage {
     private String level = "awake";
     /** The page skips images while covered. */
     private boolean light;
+    /** True while the shell shows this page; a block rule holds only while it is false. */
+    private volatile boolean shown;
+    /** The resource block the page module set for the current document; read on WebView's network thread. */
+    private volatile NetBlock blocking = NetBlock.NONE;
 
     private WebViewPage(Activity activity, Views.Listener listener, Views.Page page, WebViewAssetLoader assets) {
         this.activity = activity;
@@ -204,11 +208,19 @@ final class WebViewPage implements WebsitePage {
             }
             String data = message.getData();
             if (data == null) return;
+            if (data.startsWith(NetBlock.MESSAGE)) { tab.netMessage(data); return; }
             tab.reply = reply;
             if (data.startsWith(Views.BLOB_MESSAGE)) listener.blobMessage(page, data);
             else listener.documentMessage(page, data);
         });
-        if (startScript != null) tab.script = WebViewCompat.addDocumentStartJavaScript(tab.web, startScript, page.origins);
+        if (startScript != null) {
+            // A context's agent gets the network tap first, in the same script, so the tap's object is
+            // there when the agent starts and gone before any website script runs. The closing read
+            // removes it, and ends the early window, when the agent was built without the tap.
+            boolean tap = page.isContext() && EngineFeatures.netTap(WebViewSites.ENGINE);
+            String script = tap ? netScript(activity) + "\n;\n" + startScript + "\n;void window.__genesisNet;" : startScript;
+            tab.script = WebViewCompat.addDocumentStartJavaScript(tab.web, script, page.origins);
+        }
         tab.attach();
         if (page.isContext()) {
             tab.web.setFocusable(false);
@@ -413,8 +425,15 @@ final class WebViewPage implements WebsitePage {
 
     @Override public void input(JSONArray events) throws Input.Refused { Input.dispatch(web, events); }
 
-    /** WebView runs a hidden page as it runs a shown one; the shell's reparenting is enough. */
-    @Override public void setRevealed(boolean revealed) {}
+    /**
+     * WebView runs a hidden page as it runs a shown one; the shell's reparenting is enough. Only
+     * the page module's resource block changes: it is lifted while the page is shown, and the
+     * images it held back load without a reload.
+     */
+    @Override public void setRevealed(boolean revealed) {
+        shown = revealed;
+        applyImages();
+    }
 
     /** Never `pauseTimers()`: it stops every WebView in the process, the applet's own page too. */
     @Override public void setActivity(String level) {
@@ -433,7 +452,47 @@ final class WebViewPage implements WebsitePage {
     @Override public void setLight(boolean on) {
         if (on == light) return;
         light = on;
-        web.getSettings().setBlockNetworkImage(on);
+        applyImages();
+    }
+
+    /** Images load unless the host made the page light or the page module blocks them while hidden. */
+    private void applyImages() {
+        boolean block = light || (!shown && blocking.images);
+        if (web.getSettings().getBlockNetworkImage() != block) web.getSettings().setBlockNetworkImage(block);
+    }
+
+    /** The network script (`assets/genesis-webview/net.js`), read once. */
+    private static String netScript;
+
+    private static synchronized String netScript(android.content.Context context) {
+        if (netScript != null) return netScript;
+        try (java.io.InputStream in = context.getAssets().open("genesis-webview/net.js")) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[16384];
+            for (int n; (n = in.read(chunk)) > 0; ) out.write(chunk, 0, n);
+            netScript = out.toString("UTF-8");
+        } catch (java.io.IOException error) {
+            throw new IllegalStateException("The WebView network script is missing from the APK", error);
+        }
+        return netScript;
+    }
+
+    /**
+     * A message of the network script: a new document starts without a block, and a `block` from
+     * the page module replaces the last one. Only the main frame's script reaches here.
+     */
+    private void netMessage(String data) {
+        if (!page.isContext() || !EngineFeatures.netBlock(WebViewSites.ENGINE)) return;
+        try {
+            JSONObject message = new JSONObject(data);
+            blocking = NetBlock.BLOCK.equals(message.optString("type")) ? NetBlock.of(message) : NetBlock.NONE;
+        } catch (org.json.JSONException error) {
+            blocking = NetBlock.NONE;
+        }
+        applyImages();
+        if (DebugLog.any && blocking != NetBlock.NONE) {
+            DebugLog.log(page.ref.optString("appletId"), "website.block", "role", page.role, "rule", blocking.describe());
+        }
     }
 
     @Override public void configurationChanged() { WebsiteSettings.configurationChanged(web, website); }
@@ -504,6 +563,8 @@ final class WebViewPage implements WebsitePage {
             if (!request.isForMainFrame() && EngineFeatures.googleRefused(url.toString())) {
                 view.post(() -> listener.featureNeeded(page, EngineFeatures.Feature.GOOGLE_SIGN_IN));
             }
+            NetBlock rule = blocking;
+            if (website && !shown && rule != NetBlock.NONE && !request.isForMainFrame() && rule.blocks(request)) return NetBlock.empty();
             String path = url.getPath();
             if (assets == null || !page.origins.contains(Views.origin(url.toString()))) return null;
             if (path != null && path.startsWith(Views.PICKED_FILES)) return listener.pickedFile(path.substring(Views.PICKED_FILES.length()));
@@ -516,6 +577,11 @@ final class WebViewPage implements WebsitePage {
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
             page.capturing = false;
             page.downloads = 0;
+            // A document off the declared origins has no network script to start it without a block.
+            if (blocking != NetBlock.NONE && !page.origins.contains(Views.origin(url))) {
+                blocking = NetBlock.NONE;
+                applyImages();
+            }
             if (!page.isContext()) return;
             startedSinceCommit = true;
             moves++;
@@ -751,6 +817,107 @@ final class WebViewPage implements WebsitePage {
         }
 
         @Override public void onCloseWindow(WebView window) { if (page.opener != null) listener.closeWindow(page); }
+    }
+
+    /**
+     * A page module's resource block for one document of a hidden website: `image` through WebView's
+     * image switch, so lifting it loads the images the document already references; `media` and
+     * `font` by request, from the file extension or the headers WebView's loaders send; `urls` as
+     * globs on the whole URL, where `*` matches any run of characters. Immutable, so WebView's
+     * network thread reads it without a lock.
+     */
+    static final class NetBlock {
+        /** The start of the network script's messages on the bridge; the page agent's messages never start so. */
+        static final String MESSAGE = "{\"type\":\"genesis.net.";
+        static final String BLOCK = "genesis.net.block";
+        static final NetBlock NONE = new NetBlock(false, false, false, List.of(), List.of());
+        private static final java.util.Set<String> MEDIA = java.util.Set.of("mp4", "m4v", "m4s", "m4a", "mov", "webm", "mkv", "ogg", "ogv", "oga",
+            "opus", "mp3", "aac", "wav", "flac", "m3u8", "mpd", "ts");
+        private static final java.util.Set<String> FONTS = java.util.Set.of("woff", "woff2", "ttf", "otf", "eot");
+
+        final boolean images;
+        private final boolean media, fonts;
+        private final List<String> globs;
+        private final List<java.util.regex.Pattern> urls;
+
+        private NetBlock(boolean images, boolean media, boolean fonts, List<String> globs, List<java.util.regex.Pattern> urls) {
+            this.images = images;
+            this.media = media;
+            this.fonts = fonts;
+            this.globs = globs;
+            this.urls = urls;
+        }
+
+        static NetBlock of(JSONObject message) {
+            JSONArray types = message.optJSONArray("types");
+            JSONArray patterns = message.optJSONArray("urls");
+            java.util.Set<String> kinds = new java.util.HashSet<>();
+            for (int i = 0; types != null && i < types.length(); i++) kinds.add(types.optString(i));
+            List<String> globs = new ArrayList<>();
+            List<java.util.regex.Pattern> urls = new ArrayList<>();
+            for (int i = 0; patterns != null && i < patterns.length(); i++) {
+                String glob = patterns.optString(i);
+                if (glob.isEmpty()) continue;
+                globs.add(glob);
+                urls.add(glob(glob));
+            }
+            boolean images = kinds.contains("image"), media = kinds.contains("media"), fonts = kinds.contains("font");
+            if (!images && !media && !fonts && urls.isEmpty()) return NONE;
+            return new NetBlock(images, media, fonts, Collections.unmodifiableList(globs), Collections.unmodifiableList(urls));
+        }
+
+        private static java.util.regex.Pattern glob(String glob) {
+            StringBuilder regex = new StringBuilder();
+            String[] parts = glob.split("\\*", -1);
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) regex.append(".*");
+                regex.append(java.util.regex.Pattern.quote(parts[i]));
+            }
+            return java.util.regex.Pattern.compile(regex.toString(), java.util.regex.Pattern.DOTALL);
+        }
+
+        /** Whether a subresource request of the hidden page is blocked. Images are left to the image switch. */
+        boolean blocks(WebResourceRequest request) {
+            Uri uri = request.getUrl();
+            String scheme = uri.getScheme();
+            if (!"https".equals(scheme) && !"http".equals(scheme)) return false;
+            String url = uri.toString();
+            for (java.util.regex.Pattern pattern : urls) if (pattern.matcher(url).matches()) return true;
+            if (!media && !fonts) return false;
+            String path = uri.getPath() == null ? "" : uri.getPath();
+            int dot = path.lastIndexOf('.');
+            String extension = dot < 0 || dot < path.lastIndexOf('/') ? "" : path.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+            String accept = header(request, "Accept");
+            if (fonts && (FONTS.contains(extension) || accept.startsWith("font/") || accept.startsWith("application/font"))) return true;
+            if (media) {
+                if (MEDIA.contains(extension) || accept.startsWith("video/") || accept.startsWith("audio/")) return true;
+                // Chromium's media loader asks for a byte range with no compression.
+                if (!header(request, "Range").isEmpty() && header(request, "Accept-Encoding").startsWith("identity;q=1")) return true;
+            }
+            return false;
+        }
+
+        private static String header(WebResourceRequest request, String name) {
+            Map<String, String> headers = request.getRequestHeaders();
+            if (headers == null) return "";
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                if (name.equalsIgnoreCase(entry.getKey()) && entry.getValue() != null) return entry.getValue().toLowerCase(java.util.Locale.ROOT);
+            }
+            return "";
+        }
+
+        /** The answer to a blocked request: no content, as if the server had nothing. */
+        static WebResourceResponse empty() {
+            return new WebResourceResponse("text/plain", "utf-8", 204, "No Content", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+        }
+
+        String describe() {
+            List<String> types = new ArrayList<>();
+            if (images) types.add("image");
+            if (media) types.add("media");
+            if (fonts) types.add("font");
+            return types + " " + globs;
+        }
     }
 
     /** An empty 404, for a path on an applet's origin that has no file. */
