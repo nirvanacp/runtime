@@ -12,7 +12,7 @@ import androidx.webkit.WebViewStartUpResult;
 import androidx.webkit.WebViewStartupException;
 
 /** The one place the shell asks which features the installed Android System WebView has. */
-final class WebFeatures {
+public final class WebFeatures {
     private WebFeatures() {}
 
     private static boolean startUpAsked;
@@ -40,7 +40,7 @@ final class WebFeatures {
     }
 
     /** The WebView features the document protocol depends on. */
-    static boolean supported() {
+    public static boolean supported() {
         return has(WebViewFeature.WEB_MESSAGE_LISTENER) && has(WebViewFeature.DOCUMENT_START_SCRIPT);
     }
 

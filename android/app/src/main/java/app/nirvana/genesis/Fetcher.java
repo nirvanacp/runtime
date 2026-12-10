@@ -32,7 +32,11 @@ import org.json.JSONObject;
  * HTTPS URLs on hosts that both the command and {@link #FETCH_HOSTS} allow, follows redirects
  * itself under the same rule, and reports one `fetchCompleted` per command on the UI thread.
  */
-final class Fetcher {
+public final class Fetcher {
+    /** The last GitHub rate limit any fetch saw, for Diagnostics: requests left, and the reset in epoch seconds; null before the first. */
+    public static volatile Integer lastRateRemaining;
+    public static volatile Long lastRateReset;
+
     /** Equal to `FETCH_HOSTS` in `crates/contracts`; the shell never fetches a host the host did not allow. */
     static final List<String> FETCH_HOSTS = Arrays.asList(
         "api.github.com",
@@ -149,6 +153,7 @@ final class Fetcher {
                     Long remaining = header(connection, "X-RateLimit-Remaining");
                     result.rateRemaining = remaining == null ? null : remaining.intValue();
                     result.rateReset = header(connection, "X-RateLimit-Reset");
+                    if (result.rateRemaining != null) { lastRateRemaining = result.rateRemaining; lastRateReset = result.rateReset; }
                     long length = connection.getContentLengthLong();
                     if (length > maxBytes) return refused("The file is larger than Genesis accepts");
                     InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();

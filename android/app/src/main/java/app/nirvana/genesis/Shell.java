@@ -1966,6 +1966,25 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     @Override public void shareDebugLog(String appletId) { appletEvent("exportLog", appletId); }
 
+    /**
+     * The host exports the log as for sharing, and the router saves its answer to Downloads.
+     * Android 8 and 9 write the public folder only with the storage permission, asked here first.
+     */
+    @Override public void saveDebugLog(String appletId) {
+        if (Build.VERSION.SDK_INT >= 29) { exportToDownloads(appletId); return; }
+        String permission = android.Manifest.permission.WRITE_EXTERNAL_STORAGE;
+        if (activity.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) { exportToDownloads(appletId); return; }
+        owner.requestPermissions(new String[] { permission }, granted -> {
+            if (granted != null && granted.contains(permission)) exportToDownloads(appletId);
+            else android.widget.Toast.makeText(activity, "Genesis needs storage access to save to Downloads", android.widget.Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void exportToDownloads(String appletId) {
+        GenesisApp.runtime(activity).router.saveNextExport(appletId);
+        appletEvent("exportLog", appletId);
+    }
+
     /** The host deletes the files on its log thread and answers `logDeleted`, which refreshes the page. */
     @Override public void deleteDebugLog(String appletId) { appletEvent("deleteLog", appletId); }
 

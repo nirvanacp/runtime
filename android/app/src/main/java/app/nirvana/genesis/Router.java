@@ -29,6 +29,8 @@ final class Router {
     private final GenesisRuntime runtime;
     private Shell manager;
     private final Map<String, Shell> applets = new HashMap<>();
+    /** Applets whose next exported debug log goes to Downloads. */
+    private final java.util.Set<String> saveToDownloads = new java.util.HashSet<>();
     /** The window that resumed last, while it exists. */
     private Shell recent;
     /** The window whose Add, update or version page started the repository flow under way. */
@@ -209,7 +211,12 @@ final class Router {
                 Shell.forgetApplet(runtime.app, id);
                 break;
             }
-            case "logExported": shareLog(command.getString("appletId"), command.isNull("path") ? null : command.getString("path")); break;
+            case "logExported": {
+                String appletId = command.getString("appletId"), path = command.isNull("path") ? null : command.getString("path");
+                if (saveToDownloads.remove(appletId)) saveLog(appletId, path);
+                else shareLog(appletId, path);
+                break;
+            }
             case "logDeleted":
                 DebugLog.deleted(command.getString("appletId"));
                 for (Shell shell : windows()) shell.refreshPages();
@@ -308,6 +315,62 @@ final class Router {
     }
 
     /** Starts a window from the one in front, for its transition, or from the application. */
+    /** The next `logExported` answer for the applet saves to Downloads instead of sharing. */
+    void saveNextExport(String appletId) { saveToDownloads.add(appletId); }
+
+    /**
+     * Copies the applet's exported debug log into the phone's Downloads folder, off the main
+     * thread: through MediaStore on Android 10 and later, and the public folder before.
+     */
+    private void saveLog(String appletId, String path) {
+        if (path == null) {
+            android.widget.Toast.makeText(runtime.app, "There is no debug log to save", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        java.io.File source = new java.io.File(path);
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        new Thread(() -> {
+            String saved;
+            try { saved = toDownloads(runtime.app, source); }
+            catch (java.io.IOException | RuntimeException error) { Log.w(TAG, "Could not save the debug log of " + appletId, error); saved = null; }
+            String message = saved == null ? "Couldn't save the debug log" : "Saved to Downloads as " + saved;
+            main.post(() -> android.widget.Toast.makeText(runtime.app, message, android.widget.Toast.LENGTH_LONG).show());
+        }, "genesis-save-log").start();
+    }
+
+    /** Copies the file into Downloads under its own name and returns the name it got there. */
+    private static String toDownloads(Context context, java.io.File source) throws java.io.IOException {
+        String name = source.getName();
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            android.content.ContentResolver resolver = context.getContentResolver();
+            android.content.ContentValues values = new android.content.ContentValues();
+            values.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+            values.put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/x-ndjson");
+            values.put(android.provider.MediaStore.Downloads.IS_PENDING, 1);
+            Uri uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) throw new java.io.IOException("MediaStore refused the file");
+            try (java.io.InputStream input = new java.io.FileInputStream(source); java.io.OutputStream output = resolver.openOutputStream(uri)) {
+                if (output == null) throw new java.io.IOException("MediaStore gave no stream");
+                Fetcher.copy(input, output, Long.MAX_VALUE);
+            } catch (java.io.IOException error) {
+                resolver.delete(uri, null, null);
+                throw error;
+            }
+            values.clear();
+            values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0);
+            resolver.update(uri, values, null, null);
+            return name;
+        }
+        java.io.File folder = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+        if (!folder.isDirectory() && !folder.mkdirs()) throw new java.io.IOException("No Downloads folder");
+        java.io.File target = new java.io.File(folder, name);
+        try (java.io.InputStream input = new java.io.FileInputStream(source); java.io.OutputStream output = new java.io.FileOutputStream(target)) {
+            Fetcher.copy(input, output, Long.MAX_VALUE);
+        }
+        android.media.MediaScannerConnection.scanFile(context, new String[] { target.getPath() }, new String[] { "application/x-ndjson" }, null);
+        return name;
+    }
+
     /** Offers the applet's exported debug log to the share sheet, readable only by the app the user picks. */
     private void shareLog(String appletId, String path) {
         if (path == null) {

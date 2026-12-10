@@ -80,6 +80,8 @@ public final class Ui {
         boolean debugLogExists(String appletId);
         /** Copies the debug log to one file and opens the share sheet with it. */
         void shareDebugLog(String appletId);
+        /** Copies the debug log to one file and saves it to the phone's Downloads folder. */
+        void saveDebugLog(String appletId);
         void deleteDebugLog(String appletId);
         /** Whether the user turned the applet's notifications on. */
         boolean notificationsOn(String appletId);

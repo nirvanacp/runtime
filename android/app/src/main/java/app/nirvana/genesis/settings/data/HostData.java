@@ -3,7 +3,6 @@ package app.nirvana.genesis.settings.data;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
@@ -297,7 +296,7 @@ public final class HostData implements Data {
     }
 
     /** One detailed-log line, with its level, category and type pill from the plan's mapping. */
-    static LogLine line(JSONObject json, String text, String appletId, String appletName) {
+    public static LogLine line(JSONObject json, String text, String appletId, String appletName) {
         LogLine line = new LogLine();
         line.json = text;
         line.time = json.optLong("t");
@@ -349,41 +348,78 @@ public final class HostData implements Data {
     @Override public void diagnostics(Consumer<List<DiagnosticCheck>> result) {
         RuntimeInfo info = runtimeInfo();
         List<Applet> installed = applets();
+        long checkedAt = updatesCheckedAt();
         io.execute(() -> {
             List<DiagnosticCheck> checks = new ArrayList<>();
-            checks.add(new DiagnosticCheck("webview", "WebView", info.webViewPackage == null ? "Not found" : info.webViewPackage,
-                info.webViewVersion == null ? "—" : major(info.webViewVersion), info.webViewVersion == null ? CheckState.FAILED : CheckState.OK, false));
-            checks.add(new DiagnosticCheck("gecko", "GeckoView", "Built into Genesis", major(info.geckoVersion), CheckState.OK, false));
+            boolean webViewOk = info.webViewVersion != null && app.nirvana.genesis.WebFeatures.supported();
+            checks.add(new DiagnosticCheck("webview", "Android System WebView",
+                info.webViewVersion == null ? "Not found on this phone" : webViewOk ? info.webViewPackage : "Too old to run applets · update it from Google Play",
+                info.webViewVersion == null ? "—" : major(info.webViewVersion), webViewOk ? CheckState.OK : CheckState.FAILED, false));
+            checks.add(new DiagnosticCheck("gecko", "GeckoView", "Built into Genesis", major(info.geckoVersion),
+                info.geckoVersion == null ? CheckState.FAILED : CheckState.OK, false));
             int compatible = 0;
             for (Applet applet : installed) if (!applet.incompatible) compatible++;
-            checks.add(new DiagnosticCheck("bundles", "Applet bundles", compatible == installed.size() ? "Every applet can run" : "Some applets need an update",
-                compatible + "/" + installed.size(), compatible == installed.size() ? CheckState.OK : CheckState.WARNING, false));
-            StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+            checks.add(new DiagnosticCheck("bundles", "Applet bundles", compatible == installed.size() ? "Every applet can run on this Genesis" : "Some applets need an update",
+                compatible + " / " + installed.size(), compatible == installed.size() ? CheckState.OK : CheckState.WARNING, false));
+            for (Applet applet : installed) {
+                if (!applet.incompatible) continue;
+                String why = applet.mismatches.isEmpty() ? "Can't run on this Genesis" : String.join(" ", applet.mismatches);
+                checks.add(new DiagnosticCheck("applet:" + applet.id, applet.name, why, "Needs update", CheckState.WARNING, false));
+            }
+            StatFs stat = new StatFs(context.getFilesDir().getPath());
             long free = stat.getAvailableBytes();
             checks.add(new DiagnosticCheck("storage", "Storage", Copy.megabytes(free) + " free",
-                null, free < 500L * 1024 * 1024 ? CheckState.WARNING : CheckState.OK, false));
-            checks.add(network());
+                free < 500L * 1024 * 1024 ? "Low" : "OK", free < 500L * 1024 * 1024 ? CheckState.WARNING : CheckState.OK, false));
+            long[] date = new long[1];
+            checks.add(network(date));
+            checks.add(clock(date[0]));
+            checks.add(new DiagnosticCheck("updates", "Update check", checkedAt <= 0 ? "Not checked since Genesis started" : "Last checked " + Copy.ago(checkedAt),
+                checkedAt <= 0 ? "—" : "OK", checkedAt <= 0 ? CheckState.INFO : CheckState.OK, false));
+            checks.add(rateLimit());
             checks.addAll(DemoData.diagnostics());
             main.post(() -> result.accept(checks));
         });
     }
 
-    private static DiagnosticCheck network() {
+    /** A HEAD to api.github.com within 5 s; {@code date[0]} gets its Date header, 0 without one. */
+    private static DiagnosticCheck network(long[] date) {
         long start = System.currentTimeMillis();
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL("https://github.com").openConnection();
+            connection = (HttpURLConnection) new URL("https://api.github.com/").openConnection();
             connection.setRequestMethod("HEAD");
             connection.setConnectTimeout(5000);
             connection.setReadTimeout(5000);
             int code = connection.getResponseCode();
+            date[0] = connection.getHeaderFieldDate("Date", 0);
             long ms = System.currentTimeMillis() - start;
-            return new DiagnosticCheck("network", "github.com", "Reachable", ms + " ms", code < 500 ? CheckState.OK : CheckState.WARNING, false);
+            return new DiagnosticCheck("network", "Network reachability", "api.github.com · " + ms + " ms",
+                code < 500 ? "OK" : "HTTP " + code, code < 500 ? CheckState.OK : CheckState.WARNING, false);
         } catch (Exception e) {
-            return new DiagnosticCheck("network", "github.com", "Can't reach github.com", "Offline", CheckState.FAILED, false);
+            return new DiagnosticCheck("network", "Network reachability", "Can't reach api.github.com", "Offline", CheckState.FAILED, false);
         } finally {
             if (connection != null) connection.disconnect();
         }
+    }
+
+    /** The phone's clock against GitHub's Date header; more than 5 minutes apart breaks sign-in and checks. */
+    private static DiagnosticCheck clock(long serverTime) {
+        if (serverTime <= 0) return new DiagnosticCheck("clock", "Clock", "Needs the network check to pass", "—", CheckState.INFO, false);
+        long skew = Math.abs(System.currentTimeMillis() - serverTime);
+        long minutes = skew / 60_000;
+        boolean off = skew > 5 * 60_000;
+        return new DiagnosticCheck("clock", "Clock", off ? "This phone's clock is " + minutes + " min off" : "Matches GitHub's clock",
+            off ? minutes + " min" : "OK", off ? CheckState.WARNING : CheckState.OK, false);
+    }
+
+    /** The last GitHub rate limit Genesis saw on a fetch. */
+    private static DiagnosticCheck rateLimit() {
+        Integer remaining = app.nirvana.genesis.Fetcher.lastRateRemaining;
+        Long reset = app.nirvana.genesis.Fetcher.lastRateReset;
+        if (remaining == null) return new DiagnosticCheck("rate", "GitHub rate limit", "No GitHub request since Genesis started", "—", CheckState.INFO, false);
+        String resets = reset == null ? "" : " · resets " + android.text.format.DateFormat.format("HH:mm", reset * 1000);
+        return new DiagnosticCheck("rate", "GitHub rate limit", remaining + " requests left" + resets,
+            String.valueOf(remaining), remaining == 0 ? CheckState.WARNING : CheckState.OK, false);
     }
 
     private static String major(String version) {
