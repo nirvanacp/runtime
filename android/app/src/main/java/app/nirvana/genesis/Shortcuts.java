@@ -2,6 +2,7 @@ package app.nirvana.genesis;
 
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -67,6 +68,10 @@ final class Shortcuts {
             .setShortLabel(label)
             .setLongLabel(label)
             .setIcon(AppletIcons.shortcutIcon(label, accent, icon))
+            // The launcher badges a shortcut with the icon of its activity. Without this it picks
+            // any launcher activity of the app, which can be an applet's drawer alias (another
+            // applet's icon); MainActivity carries the Nirvana icon.
+            .setActivity(new ComponentName(context, MainActivity.class))
             .setIntent(intent);
     }
 
