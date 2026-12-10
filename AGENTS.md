@@ -35,8 +35,8 @@ Do not edit any `AGENTS.md` file unless the user explicitly asks you to update i
 | `runtime/tools/` | The workspace finder (`workspace.mjs`), the package index check and the git hooks | Platform |
 | `runtime/genesis.workspace.json` | Where the Let checkout and the applets folder are, relative to the runtime or absolute; by default its siblings `../let` and `../applets`. `npm run workspace -- check` verifies the layout, `applets` lists the applets it finds | Platform |
 | `runtime/genesis.packages.json` | Applets bundled into the APK, by applet id, with their pinned releases | Platform |
-| `let/packages/core/` | `@nirvanacp/core`: manifest validation, route matching, presentation coordinator, compatibility table, protocol types including page control (locators, read specifications, operations), bundle format, error codes (TypeScript, no DOM) | Platform |
-| `let/packages/sdk/` | `@nirvanacp/sdk`: the framework-free client (`connect`, contexts, watches, storage, services), the page agent and page modules (`/page`), the router helper (`/router`) and React bindings (`/react`) | Platform |
+| `let/packages/let/` | `@nirvanacp/let`: manifest validation, route matching, presentation coordinator, compatibility table, protocol types including page control (locators, read specifications, operations), bundle format, error codes (TypeScript, no DOM) | Platform |
+| `let/packages/sdk/` | `@nirvanacp/sdk`: the framework-free client (`connect`, contexts, watches, storage, services), the page agent and page modules (`/page`), the data layer (`/data`), the router helper (`/router`) and React bindings (`/react`) | Platform |
 | `let/packages/applet-tools/` | `let-applet` CLI (also `genesis-applet`): create, check (including compatibility), build with local servelets, device install, services, kit export | Platform |
 | `let/packages/servelet-tools/` | `let-servelet` CLI: create, build, check and run Go servelets | Platform |
 | `let/go/servelet/` | The Go library servelets import | Platform |
@@ -271,11 +271,11 @@ To babysit is to watch the open pull requests of the current task until their au
 
 The developer controls every version that belongs to this project. Do not raise, lower or reset one on your own, even when a change seems to call for it. This includes:
 
-- the versions of the Let packages and the runtime crates (`@nirvanacp/core`, `@nirvanacp/sdk`, `@nirvanacp/applet-tools`, `@nirvanacp/servelet-tools`, `genesis-contracts`, `genesis-host`, `genesis-host-android`, `genesis-servelet-runtime`) and the dependency ranges that point at them;
+- the versions of the Let packages and the runtime crates (`@nirvanacp/let`, `@nirvanacp/sdk`, `@nirvanacp/applet-tools`, `@nirvanacp/servelet-tools`, `genesis-contracts`, `genesis-host`, `genesis-host-android`, `genesis-servelet-runtime`) and the dependency ranges that point at them;
 - the runtime's `package.json` version, which names the Let release the app builds with, and Let's own `package.json` version. Applet versions are not platform versions: each applet's developer chooses them, and the applet repository's `AGENTS.md` holds the rule;
 - the Android `versionCode` and `versionName`;
 - format and protocol numbers such as the manifest `schemaVersion`, the bundle format, the kit version and the service envelope version;
-- the compatibility table in `let/packages/core/src/compat.ts` and its mirror in `runtime/crates/contracts` (manifest schema, bundle format, document protocol, adapter API, session state, import envelope, credential envelope, packages index);
+- the compatibility table in `let/packages/let/src/compat.ts` and its mirror in `runtime/crates/contracts` (manifest schema, bundle format, document protocol, adapter API, session state, import envelope, credential envelope, packages index);
 - the version numbers that documentation and records quote for any of these.
 
 If you think one of these should change, for example because a change breaks compatibility, ask the user before editing it. Say which version and why. Keep the current value until they answer. Third-party dependency versions follow the normal task scope.
