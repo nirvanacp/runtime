@@ -26,6 +26,7 @@ import com.google.android.material.textfield.TextInputLayout;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -67,6 +68,8 @@ public final class AddScreens {
 
         JSONObject review;
         boolean answered, eraseOnReplace = true, separate = true;
+        /** How the accepted review changed the applet: "reinstall", "erase" (a replacement that erased the old data, so a new applet) or null. */
+        String accepted;
         /** The applet whose new install asked for a separate sign-in, applied once it is installed. */
         String separatePending;
         JSONObject installed;
@@ -516,6 +519,7 @@ public final class AddScreens {
         flow.review = command;
         flow.answered = false;
         flow.eraseOnReplace = true;
+        flow.accepted = null;
         flow.separate = separateByDefault(ctx, command);
         ctx.nav.drop(Nav.Tab.APPLETS, route -> route.name == Route.Name.InstallReview || route.name == Route.Name.UpdateReview
             || route.name == Route.Name.InstallDone);
@@ -554,6 +558,7 @@ public final class AddScreens {
         JSONObject review = flow.review;
         String kind = kind(review);
         String replace = accept && "replace".equals(kind) ? (flow.eraseOnReplace ? "erase" : "keep") : null;
+        flow.accepted = !accept ? null : "erase".equals(replace) ? "erase" : "reinstall".equals(kind) ? "reinstall" : null;
         flow.separatePending = accept && asksSignIn(flow, kind) && flow.separate && ctx.actions.separateSignInAvailable()
             ? review.optString("appletId") : null;
         if (!accept) {
@@ -844,17 +849,19 @@ public final class AddScreens {
         if (command == null) return null;
         Context context = ctx.context;
         String name = command.optString("name"), version = Ui.str(command, "version"), id = command.optString("appletId");
-        boolean updated = command.optBoolean("updated");
+        boolean reinstalled = "reinstall".equals(flow.accepted);
+        boolean updated = command.optBoolean("updated") && !reinstalled && !"erase".equals(flow.accepted);
         List<String> origins = Ui.strings(command.optJSONArray("origins"));
         List<String> hosts = Ui.hosts(origins);
-        ctx.title(updated ? "Updated" : "Installed");
+        String done = reinstalled ? "Reinstalled" : updated ? "Updated" : "Installed";
+        ctx.title(done);
         Kit.Page page = new Kit.Page(context, Kit.flowBar(context, null, null, "Done", () -> done(ctx)));
         Applet applet = ctx.data.applet(id);
         View tile = applet != null ? Visuals.appletTile(context, applet.name, applet.accent, applet.icon, 88, false, false)
             : Visuals.appletTile(context, name, null, null, 88, false, false);
         String detail = (version != null ? "Version " + version : "") + (hosts.isEmpty() ? "" : (version != null ? " · " : "") + "runs on " + Ui.and(hosts));
-        page.add(Kit.hero(context, tile, 88, name + (updated ? " is updated" : " is installed"), detail.isEmpty() ? null : detail,
-            Status.iconPill(context, updated ? "Updated" : "Installed", Status.Tone.GREEN, R.drawable.ns_check)));
+        page.add(Kit.hero(context, tile, 88, name + " is " + done.toLowerCase(Locale.ROOT), detail.isEmpty() ? null : detail,
+            Status.iconPill(context, done, Status.Tone.GREEN, R.drawable.ns_check)));
 
         page.inset(Status.note(context, Status.Note.INFO, R.drawable.ns_info, null, "While " + name
             + " is open, the Genesis button at the top takes you Home, shows the real website, or opens Applet info."), 16);
