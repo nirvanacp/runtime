@@ -189,6 +189,23 @@ public final class Nav {
         display(0);
     }
 
+    /** Whether a tab's stack holds a route that matches. */
+    public boolean has(Tab target, java.util.function.Predicate<Route> match) {
+        for (Entry entry : stacks.get(target)) if (match.test(entry.route)) return true;
+        return false;
+    }
+
+    /**
+     * Removes every entry of a tab that matches, wherever it is in the stack; the tab's home
+     * stays. A flow uses it to close its steps. The active tab shows its new top.
+     */
+    public void drop(Tab target, java.util.function.Predicate<Route> match) {
+        Deque<Entry> stack = stacks.get(target);
+        Entry top = stack.peek(), home = stack.peekLast();
+        stack.removeIf(entry -> entry != home && match.test(entry.route));
+        if (target == tab && stack.peek() != top) display(-1);
+    }
+
     /** Android Back: pop within the tab, then go to the Applets home; false when already there. */
     public boolean back() {
         if (pop()) return true;

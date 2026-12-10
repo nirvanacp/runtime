@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import app.nirvana.genesis.settings.data.Data;
 import app.nirvana.genesis.settings.data.Previews;
+import app.nirvana.genesis.settings.screens.AddScreens;
 import app.nirvana.genesis.ui.Ui;
 
 /**
@@ -42,9 +43,11 @@ public final class Screen {
     public final Previews previews;
     /** Settings' own preferences ({@link Previews#PREFS}). */
     public final SharedPreferences prefs;
+    /** The add, install and update flow's state, which outlives the screens that show it. */
+    public final AddScreens.Flow flow;
     private final Ui ui;
 
-    Screen(Context context, Activity activity, Data data, Nav nav, Ui ui, Previews previews) {
+    Screen(Context context, Activity activity, Data data, Nav nav, Ui ui, Previews previews, AddScreens.Flow flow) {
         this.context = context;
         this.activity = activity;
         this.data = data;
@@ -53,6 +56,7 @@ public final class Screen {
         this.actions = ui.actions;
         this.previews = previews;
         this.prefs = previews.prefs();
+        this.flow = flow;
     }
 
     public void push(Route route) { nav.push(route); }

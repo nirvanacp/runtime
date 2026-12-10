@@ -53,7 +53,7 @@ public final class AppletsScreens {
         if (applets.isEmpty()) {
             page.inset(Kit.empty(ctx.context, R.drawable.ns_grid, "No applets yet",
                 "Add one from a repository or a file. Nothing is installed until you review what it can reach.",
-                "Add applet", () -> ctx.push(Route.Name.AddApplet)), 24);
+                "Add applet", () -> AddScreens.open(ctx, null, null)), 24);
             return page.root;
         }
 
@@ -147,7 +147,7 @@ public final class AppletsScreens {
         if (anyRed) legend.add(new Visuals.Legend(Brand.DOT_RED, "Can't run or withdrawn"));
         if (anyErasing) legend.add(new Visuals.Legend(Brand.DOT_GRAY, "Erasing data"));
         if (anySignIn) legend.add(new Visuals.Legend(Brand.DOT_AMBER, "Needs sign-in · Preview"));
-        return Visuals.tileGrid(ctx.context, tiles, 4, "Add", () -> ctx.push(Route.Name.AddApplet), legend);
+        return Visuals.tileGrid(ctx.context, tiles, 4, "Add", () -> AddScreens.open(ctx, null, null), legend);
     }
 
     // -----------------------------------------------------------------------------------------
@@ -228,7 +228,7 @@ public final class AppletsScreens {
             if (BY_SIZE.equals(sort)) page.add(Kit.previewFooter(ctx.context));
             page.add(Kit.footer(ctx.context, "Long-press an applet for quick actions."));
         }
-        page.fab(Kit.fab(ctx.context, R.drawable.ns_plus, "Add applet", () -> ctx.push(Route.Name.AddApplet)));
+        page.fab(Kit.fab(ctx.context, R.drawable.ns_plus, "Add applet", () -> AddScreens.open(ctx, null, null)));
         return page.root;
     }
 

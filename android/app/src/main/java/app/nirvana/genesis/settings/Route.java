@@ -44,7 +44,7 @@ public final class Route {
     }
 
     /** Routes that hide the tab bar: full-screen flows and pages with their own action bar. */
-    public static final Set<Name> MODAL = EnumSet.of(Name.Welcome, Name.SignIn, Name.DeviceCode, Name.InstallReview,
+    public static final Set<Name> MODAL = EnumSet.of(Name.Welcome, Name.SignIn, Name.DeviceCode, Name.InstallReview, Name.UpdateReview,
         Name.InstallDone, Name.Uninstall, Name.ExportLogs, Name.AssistantDraft, Name.PullRequest);
 
     public final Name name;

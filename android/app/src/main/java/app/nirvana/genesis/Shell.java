@@ -21,6 +21,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import app.nirvana.genesis.settings.Brand;
 import app.nirvana.genesis.settings.SettingsApp;
+import app.nirvana.genesis.settings.Sheets;
 import app.nirvana.genesis.ui.AddFlow;
 import app.nirvana.genesis.ui.Connections;
 import app.nirvana.genesis.ui.CreateApplet;
@@ -159,7 +160,7 @@ final class Shell implements Views.Listener, Ui.Actions {
         addFlow = new AddFlow(ui);
         connections = new Connections(ui);
         manage = new Manage(ui, addFlow, connections);
-        notices = new Notices(ui, addFlow);
+        notices = new Notices(ui, this::changeVersion);
         settings = new Settings(ui, manage::updates);
         review = new Review(ui, addFlow::finish);
         home = new Home(ui, new Home.Navigator() {
@@ -857,7 +858,7 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     /** A running flow's message; null ends it. The add flow shows its own pages; others get a dialog. */
     void showProgress(String message) {
-        if (addFlow.progress(message) && message != null) return;
+        if ((settings() ? settingsApp.progress(message) : addFlow.progress(message)) && message != null) return;
         if (message == null) {
             if (progress != null) progress.dismiss();
             progress = null;
@@ -887,16 +888,22 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     void showRepositoryApplets(JSONObject command) {
         dismissProgress();
-        addFlow.repositoryApplets(command);
+        if (settings()) settingsApp.repositoryApplets(command);
+        else addFlow.repositoryApplets(command);
     }
 
     void showImportReview(JSONObject command) {
         dismissProgress();
-        review.show(command);
+        if (settings()) settingsApp.review(command);
+        else review.show(command);
     }
 
     void showInstalled(JSONObject command) {
         dismissProgress();
+        if (settings()) {
+            settingsApp.installed(command);
+            return;
+        }
         addFlow.finish();
         review.installed(command);
     }
@@ -910,7 +917,7 @@ final class Shell implements Views.Listener, Ui.Actions {
     void showError(String message) {
         dismissProgress();
         erasingDone();
-        if (addFlow.error(message)) return;
+        if (settings() ? settingsApp.error(message) : addFlow.error(message)) return;
         show(new MaterialAlertDialogBuilder(activity).setTitle("Genesis").setMessage(message).setPositiveButton("Close", null)
             .setOnDismissListener(d -> leaveIfEmpty()));
     }
@@ -940,7 +947,7 @@ final class Shell implements Views.Listener, Ui.Actions {
     /** Update checks from the Updates page answer with a short toast; anything else gets a dialog. */
     void showInfo(String title, String message) {
         erasingDone();
-        if ("updates".equals(ui.pages.top())) {
+        if (settings() ? settingsApp.showsUpdates() : "updates".equals(ui.pages.top())) {
             Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
             return;
         }
@@ -1484,6 +1491,10 @@ final class Shell implements Views.Listener, Ui.Actions {
      * Cancel returns to the app that shared the link.
      */
     void chooseApplet(String url, JSONArray applets, boolean external) {
+        if (settings()) {
+            chooseAppletSheet(url, applets, external);
+            return;
+        }
         int count = applets.length();
         String[] choices = new String[count + 1];
         String[] ids = new String[count];
@@ -1502,6 +1513,33 @@ final class Shell implements Views.Listener, Ui.Actions {
             .setNegativeButton("Cancel", (d, which) -> leaveFor(external))
             .setOnCancelListener(d -> leaveFor(external)));
     }
+
+    /** The link chooser as a Nirvana Settings action sheet: the applets for its website, then "Create a new applet". */
+    private void chooseAppletSheet(String url, JSONArray applets, boolean external) {
+        List<Sheets.Item> items = new ArrayList<>();
+        for (int i = 0; i < applets.length(); i++) {
+            JSONObject entry = applets.optJSONObject(i);
+            String id = entry == null ? "" : entry.optString("appletId");
+            String name = entry == null ? id : entry.optString("name", id);
+            items.add(new Sheets.Item(R.drawable.ns_external, "Open in " + name, false, () -> openUrl(url, id, external)));
+        }
+        items.add(new Sheets.Item(R.drawable.ns_plus, "Create a new applet", false,
+            () -> ui.pages.push(CreateApplet.TAG, () -> CreateApplet.page(ui, url), null, false)));
+        Sheets.actions(settingsApp.context(), linkTitle(url), items).setOnCancelListener(d -> leaveFor(external));
+    }
+
+    /** "Use another version" from a notice: the versions of the applet's repository. */
+    private void changeVersion(JSONObject entry) {
+        if (settings()) {
+            ui.pages.clear();
+            settingsApp.changeVersion(entry);
+        } else {
+            addFlow.changeVersion(entry);
+        }
+    }
+
+    /** Nirvana Settings shows the manager window, so the add, review and update flow goes to it. */
+    private boolean settings() { return settingsApp != null && settingsApp.visible(); }
 
     /** A cancelled chooser for a link another app shared returns to that app, as Back would. */
     private void leaveFor(boolean external) {

@@ -11,7 +11,9 @@ import app.nirvana.genesis.R;
 import app.nirvana.genesis.settings.data.HostData;
 import app.nirvana.genesis.settings.data.Models.Applet;
 import app.nirvana.genesis.settings.data.Previews;
+import app.nirvana.genesis.settings.screens.AddScreens;
 import app.nirvana.genesis.ui.Ui;
+import org.json.JSONObject;
 
 /**
  * Nirvana Settings, the manager window's content. {@code Shell} creates one, adds {@link #root}
@@ -33,6 +35,8 @@ public final class SettingsApp {
     private final LinearLayout column;
     private TabBar tabBar;
     private final Nav nav;
+    /** The add, review and install flow's state, kept across rebuilds and font changes. */
+    private final AddScreens.Flow flow = new AddScreens.Flow();
     private Screen screen;
     private float fontScale;
     private boolean shown;
@@ -54,7 +58,7 @@ public final class SettingsApp {
         column.addView(tabBar, new LinearLayout.LayoutParams(-1, -2));
         root.addView(column, new FrameLayout.LayoutParams(-1, -1));
         nav = new Nav(content, route -> Screens.build(screen, route), this::changed);
-        screen = new Screen(themed, activity, data, nav, ui, previews);
+        screen = new Screen(themed, activity, data, nav, ui, previews, flow);
     }
 
     /** The activity's theme with night mode forced off and the current font scale. */
@@ -96,19 +100,47 @@ public final class SettingsApp {
     public boolean visible() { return root.getVisibility() == View.VISIBLE; }
 
     /** Android Back while the manager shows Settings; false lets the activity handle it. */
-    public boolean back() { return visible() && shown && nav.back(); }
+    public boolean back() { return visible() && shown && (AddScreens.back(screen) || nav.back()); }
 
     /** The configuration changed: a new font scale rebuilds every screen with it. Night mode is ignored. */
     public void configurationChanged() {
         if (activity.getResources().getConfiguration().fontScale == fontScale) return;
         Context themed = themed();
-        screen = new Screen(themed, activity, data, nav, ui, previews);
+        screen = new Screen(themed, activity, data, nav, ui, previews, flow);
         column.removeView(tabBar);
         tabBar = new TabBar(themed, this::select);
         column.addView(tabBar, new LinearLayout.LayoutParams(-1, -2));
         if (shown) nav.refresh();
         else changed();
     }
+
+    // -----------------------------------------------------------------------------------------
+    // The host's add, install and update flow, handed over by Shell while Settings shows
+
+    /** A flow message; true when the flow shows it itself (null, "Reading…", "Downloading…"). */
+    public boolean progress(String message) { return AddScreens.progress(screen, message); }
+
+    public void repositoryApplets(JSONObject command) { AddScreens.repositoryApplets(screen, command); }
+
+    public void review(JSONObject command) { AddScreens.review(screen, command); }
+
+    public void installed(JSONObject command) { AddScreens.installed(screen, command); }
+
+    /** A host error; true when the Add applet page shows it in its error box. */
+    public boolean error(String message) { return AddScreens.error(screen, message); }
+
+    /** "Use another version" of an installed GitHub applet (a launcher entry). */
+    public void changeVersion(JSONObject entry) {
+        AddScreens.changeVersion(screen, Ui.str(entry, "repository"), entry.optString("appletId"));
+    }
+
+    /** The Updates screen is on top, so an update check answers with a toast. */
+    public boolean showsUpdates() {
+        return visible() && nav.tab() == Nav.Tab.APPLETS && nav.top().name == Route.Name.Updates;
+    }
+
+    /** The themed context screens build with, for sheets Shell shows over Settings. */
+    public Context context() { return screen.context; }
 
     private void select(Nav.Tab tab) { nav.select(tab); }
 

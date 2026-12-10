@@ -544,7 +544,7 @@ public final class AppletPage {
             .subtitle(Copy.lastChecked(ctx.data.updatesCheckedAt())).click(() -> ctx.actions.checkUpdates(applet.id, true)).build());
         if (applet.fromGithub()) {
             updates.add(Kit.nav(ctx.context, R.drawable.ns_branch, Brand.TILE_FACTORY, "Install another version", null,
-                () -> ctx.push(Route.of(Route.Name.AddApplet).applet(applet.id).filter("version"))));
+                () -> AddScreens.changeVersion(ctx, applet.repository, applet.id)));
         }
 
         if (ctx.previews.on() && applet.fromGithub()) {
