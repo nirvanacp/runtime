@@ -93,8 +93,10 @@ public final class Models {
         public boolean running;
         public String state, detail, engine;
         public long memoryBytes = UNKNOWN;
+        /** The contexts started so far. Lazy contexts start when first used, so this can be fewer than declared. */
         public List<ContextSlot> contexts = new ArrayList<>();
-        public int contextsMax = 3;
+        /** The contexts the manifest declares; an applet may declare any number. */
+        public int contextsDeclared;
         public int watches, inputsToday, pendingRequests, pendingMax = 32;
         public String lastSnapshot;
         public long largestDocument, documentMax = 32 * 1024;

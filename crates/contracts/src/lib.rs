@@ -52,7 +52,6 @@ impl Default for HostCompat {
     }
 }
 
-pub const MAX_CONTEXTS: usize = 3;
 /// The largest import file the shell reads and the host accepts.
 pub const IMPORT_MAX_BYTES: usize = 64 * 1024 * 1024;
 /// The origin that serves an applet's own screens through `WebViewAssetLoader`. Each applet has
