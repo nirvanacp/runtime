@@ -5,9 +5,9 @@ plugins {
 }
 
 val workspaceRoot = rootProject.layout.projectDirectory.dir("..").asFile
-// The Let checkout and the applets folder named in genesis.workspace.json, each relative to the
+// The Hacklet checkout and the applets folder named in hacklet.workspace.json, each relative to the
 // runtime root or absolute; by default the runtime's siblings ../let and ../applets.
-val workspaceConfig = workspaceRoot.resolve("genesis.workspace.json").let { file ->
+val workspaceConfig = workspaceRoot.resolve("hacklet.workspace.json").let { file ->
     if (file.exists()) groovy.json.JsonSlurper().parse(file) as Map<*, *> else emptyMap<Any, Any>()
 }
 fun workspaceDirectory(name: String, default: String): File =
@@ -18,7 +18,7 @@ val localSettings = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
-val configuredNode = localSettings.getProperty("genesis.node", "node")
+val configuredNode = localSettings.getProperty("hacklet.node", "node")
 
 // Release signing: each value comes from an environment variable, or else from a Gradle property
 // such as one in ~/.gradle/gradle.properties, never from a file in the repository. Without all
@@ -26,13 +26,13 @@ val configuredNode = localSettings.getProperty("genesis.node", "node")
 fun signingValue(environment: String, property: String): String? =
     providers.environmentVariable(environment).orNull?.takeIf { it.isNotBlank() }
         ?: providers.gradleProperty(property).orNull?.takeIf { it.isNotBlank() }
-val signingKeystore = signingValue("GENESIS_KEYSTORE_FILE", "genesis.keystore.file")
-val signingKeystorePassword = signingValue("GENESIS_KEYSTORE_PASSWORD", "genesis.keystore.password")
-val signingKeyAlias = signingValue("GENESIS_KEY_ALIAS", "genesis.key.alias")
-val signingKeyPassword = signingValue("GENESIS_KEY_PASSWORD", "genesis.key.password")
+val signingKeystore = signingValue("HACKLET_KEYSTORE_FILE", "hacklet.keystore.file")
+val signingKeystorePassword = signingValue("HACKLET_KEYSTORE_PASSWORD", "hacklet.keystore.password")
+val signingKeyAlias = signingValue("HACKLET_KEY_ALIAS", "hacklet.key.alias")
+val signingKeyPassword = signingValue("HACKLET_KEY_PASSWORD", "hacklet.key.password")
 val releaseSigned = listOf(signingKeystore, signingKeystorePassword, signingKeyAlias, signingKeyPassword).all { it != null }
 
-abstract class GenesisBuild : DefaultTask() {
+abstract class HackletBuild : DefaultTask() {
     @get:Input abstract val variant: Property<String>
     @get:Input abstract val nodeExecutable: Property<String>
     @get:Input abstract val cargoExecutable: Property<String>
@@ -57,19 +57,19 @@ abstract class GenesisBuild : DefaultTask() {
                     "--manifest", manifestFile.get().asFile.absolutePath)
             }
         } catch (error: org.gradle.process.internal.ExecException) {
-            throw GradleException("Cannot start Node 24.15.0. Set genesis.node to its absolute executable path in android/local.properties.", error)
+            throw GradleException("Cannot start Node 24.15.0. Set hacklet.node to its absolute executable path in android/local.properties.", error)
         }
         result.assertNormalExitValue()
     }
 }
 
 android {
-    namespace = "app.nirvana.genesis"
+    namespace = "hacklet.nirvana.computer"
     compileSdk = 37
     buildToolsVersion = "36.0.0"
     ndkVersion = "28.2.13676358"
     defaultConfig {
-        applicationId = providers.gradleProperty("genesis.applicationId").getOrElse("app.nirvana.genesis")
+        applicationId = providers.gradleProperty("hacklet.applicationId").getOrElse("hacklet.nirvana.computer")
         minSdk = 26
         targetSdk = 37
         versionCode = 5
@@ -110,35 +110,35 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     // Preserve the original Compose starter without compiling it into the Java host.
-    sourceSets.getByName("main").java.setSrcDirs(listOf("src/main/java/app/nirvana/genesis"))
+    sourceSets.getByName("main").java.setSrcDirs(listOf("src/main/java/hacklet/nirvana/computer"))
 }
 
-val genesisBuild = tasks.register("genesisBuild") {
+val hackletBuild = tasks.register("hackletBuild") {
     group = "build"
-    description = "Build Genesis assets and native libraries for all application variants."
+    description = "Build Hacklet assets and native libraries for all application variants."
 }
 androidComponents {
     onVariants(selector().all()) { variant ->
         val suffix = variant.name.replaceFirstChar { it.uppercase() }
-        val producer = tasks.register<GenesisBuild>("genesisBuild$suffix") {
+        val producer = tasks.register<HackletBuild>("hackletBuild$suffix") {
             group = "build"
             this.variant.set(variant.name)
             nodeExecutable.set(configuredNode)
-            cargoExecutable.set(localSettings.getProperty("genesis.cargo", "cargo"))
+            cargoExecutable.set(localSettings.getProperty("hacklet.cargo", "cargo"))
             sdkPath.set(localSettings.getProperty("sdk.dir")
                 ?: providers.environmentVariable("ANDROID_HOME").orNull
                 ?: providers.environmentVariable("ANDROID_SDK_ROOT").orNull ?: "")
             workspace.set(workspaceRoot)
             inputs.files(fileTree(workspaceRoot) {
                 include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "package.json", "package-lock.json",
-                    ".nvmrc", "tools/**", "android/tools/**", "crates/**", "genesis.workspace.json", "genesis.packages.json", "android/native/**")
+                    ".nvmrc", "tools/**", "android/tools/**", "crates/**", "hacklet.workspace.json", "hacklet.packages.json", "android/native/**")
                 exclude("**/node_modules/**", "**/target/**")
             })
             inputs.files(fileTree(letDirectory) {
                 include("packages/**", "package.json", "package-lock.json", "tsconfig.base.json")
                 exclude("**/node_modules/**", "**/dist/**")
             })
-            // Release and developer builds bundle the published releases genesis.packages.json pins,
+            // Release and developer builds bundle the published releases hacklet.packages.json pins,
             // so only debug builds read applet source, servelets included. A missing directory is an
             // empty tree.
             if (variant.buildType == "debug") {
@@ -146,15 +146,15 @@ androidComponents {
                     exclude("**/node_modules/**", "**/target/**", "**/.git/**", "**/dist/**")
                 })
             }
-            assetsDirectory.set(layout.buildDirectory.dir("generated/genesis/${variant.name}/assets"))
-            jniDirectory.set(layout.buildDirectory.dir("generated/genesis/${variant.name}/jniLibs"))
-            resDirectory.set(layout.buildDirectory.dir("generated/genesis/${variant.name}/res"))
+            assetsDirectory.set(layout.buildDirectory.dir("generated/hacklet/${variant.name}/assets"))
+            jniDirectory.set(layout.buildDirectory.dir("generated/hacklet/${variant.name}/jniLibs"))
+            resDirectory.set(layout.buildDirectory.dir("generated/hacklet/${variant.name}/res"))
         }
-        variant.sources.assets?.addGeneratedSourceDirectory(producer, GenesisBuild::assetsDirectory)
-        variant.sources.jniLibs?.addGeneratedSourceDirectory(producer, GenesisBuild::jniDirectory)
-        variant.sources.res?.addGeneratedSourceDirectory(producer, GenesisBuild::resDirectory)
-        variant.sources.manifests.addGeneratedManifestFile(producer, GenesisBuild::manifestFile)
-        genesisBuild.configure { dependsOn(producer) }
+        variant.sources.assets?.addGeneratedSourceDirectory(producer, HackletBuild::assetsDirectory)
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(producer, HackletBuild::jniDirectory)
+        variant.sources.res?.addGeneratedSourceDirectory(producer, HackletBuild::resDirectory)
+        variant.sources.manifests.addGeneratedManifestFile(producer, HackletBuild::manifestFile)
+        hackletBuild.configure { dependsOn(producer) }
     }
 }
 

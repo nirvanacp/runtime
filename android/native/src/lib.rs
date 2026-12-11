@@ -1,6 +1,6 @@
 //! The JNI binding of the Android shell's `NativeBridge`: the two native methods, and the event
 //! sink and logger that call back into Java and logcat.
-use genesis_host::{EventSink, Level, Logger, dispatch, start};
+use hacklet_host::{EventSink, Level, Logger, dispatch, start};
 use jni::{
     EnvUnowned, JavaVM, jni_sig, jni_str,
     objects::{Global, JClass, JString, JValue},
@@ -8,7 +8,7 @@ use jni::{
 use std::sync::Arc;
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_nirvana_genesis_NativeBridge_dispatch<'local>(
+pub extern "system" fn Java_hacklet_nirvana_computer_NativeBridge_dispatch<'local>(
     mut unowned: EnvUnowned<'local>,
     _class: JClass<'local>,
     event: JString<'local>,
@@ -20,7 +20,7 @@ pub extern "system" fn Java_app_nirvana_genesis_NativeBridge_dispatch<'local>(
 
 /// Starts the worker threads once per process. Returns "ok" or an error message.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_nirvana_genesis_NativeBridge_configureStorage<'local>(
+pub extern "system" fn Java_hacklet_nirvana_computer_NativeBridge_configureStorage<'local>(
     mut unowned: EnvUnowned<'local>,
     class: JClass<'local>,
     directory: JString<'local>,

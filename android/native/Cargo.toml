@@ -1,16 +1,16 @@
 [package]
-name = "genesis-host-android"
+name = "hacklet-host-android"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# The library the Android shell loads: System.loadLibrary("genesis_host").
+# The library the Android shell loads: System.loadLibrary("hacklet_host").
 [lib]
-name = "genesis_host"
+name = "hacklet_host"
 crate-type = ["cdylib"]
 
 [dependencies]
-genesis-host = { path = "../../crates/host" }
+hacklet-host = { path = "../../crates/host" }
 jni = "=0.22.4"

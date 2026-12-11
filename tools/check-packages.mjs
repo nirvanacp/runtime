@@ -3,18 +3,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkLayout, findApplets, importLet, readWorkspace, root } from './workspace.mjs';
 
-// The applet tools of the Let checkout that genesis.workspace.json names.
+// The applet tools of the Hacklet checkout that hacklet.workspace.json names.
 const { readApplet, requireValue } = await importLet('packages/applet-tools/src/manifest.mjs');
 const { appletCompat, formatMismatches } = await importLet('packages/applet-tools/src/compat.mjs');
 // The packages that carry FRAMEWORK_VERSION. @nirvanacp/let has its own version.
 const PACKAGES = ['packages/sdk', 'packages/applet-tools', 'packages/servelet-tools'];
 
-/** `COMPAT` and `FRAMEWORK_VERSION` as written in Let's `packages/let/src/compat.ts`. */
+/** `COMPAT` and `FRAMEWORK_VERSION` as written in Hacklet's `packages/let/src/compat.ts`. */
 async function typescriptTable() {
   const source = await readFile(path.join(readWorkspace().letDirectory, 'packages/let/src/compat.ts'), 'utf8');
   const body = source.match(/export const COMPAT = \{([^}]*)\}/)?.[1];
   const framework = source.match(/export const FRAMEWORK_VERSION = "([^"]+)"/)?.[1];
-  requireValue(body && framework, 'Let\'s packages/let/src/compat.ts must define COMPAT and FRAMEWORK_VERSION');
+  requireValue(body && framework, 'Hacklet\'s packages/let/src/compat.ts must define COMPAT and FRAMEWORK_VERSION');
   const table = {};
   for (const [, name, value] of body.matchAll(/^\s*([A-Za-z]+):\s*(\d+),/gm)) table[name] = Number(value);
   return { table, framework };
@@ -78,7 +78,7 @@ function releaseEntry(release) {
 }
 
 /**
- * One `genesis.packages.json` entry: an applet id, or `{ id, drawer, release }` where `drawer: true` gives the bundled applet an app drawer entry and
+ * One `hacklet.packages.json` entry: an applet id, or `{ id, drawer, release }` where `drawer: true` gives the bundled applet an app drawer entry and
  * `release` names its published GitHub release. An entry without `release` is source only.
  */
 function selectionEntry(entry) {
@@ -90,12 +90,12 @@ function selectionEntry(entry) {
 }
 
 /**
- * The selected applets from `genesis.packages.json`: each one's id, drawer choice and release, and
+ * The selected applets from `hacklet.packages.json`: each one's id, drawer choice and release, and
  * `base`, the real path of the applet with that id in the applets folder that
- * `genesis.workspace.json` names, or null when the folder has no such applet or is missing.
+ * `hacklet.workspace.json` names, or null when the folder has no such applet or is missing.
  */
 async function readSelection(packagesIndex) {
-  const selection = JSON.parse(await readFile(path.join(root, 'genesis.packages.json'), 'utf8'));
+  const selection = JSON.parse(await readFile(path.join(root, 'hacklet.packages.json'), 'utf8'));
   requireValue(selection.schemaVersion === packagesIndex && Array.isArray(selection.applets), 'Invalid bundle selection');
   const entries = selection.applets.map(selectionEntry);
   requireValue(new Set(entries.map(e => e.id)).size === entries.length, 'Invalid bundle selection');
@@ -105,7 +105,7 @@ async function readSelection(packagesIndex) {
 
 /** Fails for a selected applet that has neither its source directory nor a published release. */
 export function requireSource({ id, release, base }) {
-  requireValue(base || release, `Selected applet ${id} is not in the applets folder ${readWorkspace().appletsDirectory} and names no published release. Clone its repository there, or pin its release in genesis.packages.json.`);
+  requireValue(base || release, `Selected applet ${id} is not in the applets folder ${readWorkspace().appletsDirectory} and names no published release. Clone its repository there, or pin its release in hacklet.packages.json.`);
 }
 
 /**
@@ -126,7 +126,7 @@ export async function readPackages() {
 
 /**
  * The workspace checks: the workspace layout, the compat mirror, the framework versions, and the selected applets.
- * A selected applet built for other versions is reported, not failed: `genesis-applet check`
+ * A selected applet built for other versions is reported, not failed: `hacklet applet check`
  * and the APK build refuse it. Without an applets directory, as in the release workflow, every
  * selected applet must name its published release, which is checked from that `release` entry.
  */

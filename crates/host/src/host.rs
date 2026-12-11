@@ -7,7 +7,7 @@ use crate::{
     flows::{Deletion, Flow, Updates, erasing_message},
     storage_worker,
 };
-use genesis_contracts::*;
+use hacklet_contracts::*;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -51,7 +51,7 @@ pub struct Host {
     pub out: Vec<ShellCommand>,
     /// Writes resume files off this thread.
     pub writer: crate::writer::Writer,
-    /// A debuggable APK accepts development builds from `genesis-import/`.
+    /// A debuggable APK accepts development builds from `hacklet-import/`.
     pub debuggable: bool,
     /// The running add, review or update flow.
     pub flow: Option<Flow>,
@@ -472,13 +472,13 @@ impl Host {
     fn open_url(&mut self, url: &str, chosen: Option<String>, external: bool) {
         // A link from an applet's page explains itself there.
         let window = self.contexts.resumed_window.clone();
-        let info = |message: String| ShellCommand::ShowInfo { applet_id: window.clone(), title: "Genesis".into(), message };
+        let info = |message: String| ShellCommand::ShowInfo { applet_id: window.clone(), title: "Hacklet".into(), message };
         let Some(parsed) = url::Url::parse(url.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https")) else {
-            return self.out.push(info("Genesis opens only website links".into()));
+            return self.out.push(info("Hacklet opens only website links".into()));
         };
-        // Genesis blocks cleartext traffic, so an http page could not load.
+        // Hacklet blocks cleartext traffic, so an http page could not load.
         if parsed.scheme() == "http" {
-            return self.out.push(info("Genesis opens only secure https links".into()));
+            return self.out.push(info("Hacklet opens only secure https links".into()));
         }
         let origin = parsed.origin().ascii_serialization();
         let url = parsed.to_string();
@@ -504,7 +504,7 @@ impl Host {
     fn window_requested(&mut self, view: ViewRef, url: &str) {
         let Role::Context(_) = &view.role else { return };
         let Some((_, manifest)) = self.active_manifest(&view.applet_id).filter(|_| self.context_view_matches(&view)) else { return };
-        // An http window is dropped: Genesis blocks cleartext traffic.
+        // An http window is dropped: Hacklet blocks cleartext traffic.
         let Some(origin) = url::Url::parse(url).ok().filter(|u| u.scheme() == "https").map(|u| u.origin().ascii_serialization()) else {
             return;
         };
@@ -765,7 +765,7 @@ impl Host {
         let Some(session) = self.session(applet_id) else { return };
         let (revision, revealed) = (session.revision, session.revealed.clone());
         match action {
-            // "Open Genesis" leaves the applet as it is.
+            // "Open Hacklet" leaves the applet as it is.
             MenuAction::Home => self.out.push(ShellCommand::OpenManager),
             // An applet whose window is in the background (separate sign-in turned on from the
             // manager) starts fresh when its window resumes, so it never runs unsuspended unseen.
@@ -1148,7 +1148,7 @@ impl Host {
         }
         if let Some(entry) = incompatible {
             let details = match entry.direction {
-                Some(Direction::Newer) => "Needs a newer Genesis",
+                Some(Direction::Newer) => "Needs a newer Hacklet",
                 _ => "Needs update",
             };
             let window = on_screen.then(|| applet_id.to_string());
@@ -1159,10 +1159,10 @@ impl Host {
 
 /// The status sheet's text for an applet that cannot start: each mismatch, then what to do.
 fn incompatible_details(entry: &LauncherEntry) -> String {
-    let lines: Vec<String> = entry.mismatches.iter().map(|m| format!("{}: applet {}, Genesis {}", m.field, m.applet, m.host)).collect();
+    let lines: Vec<String> = entry.mismatches.iter().map(|m| format!("{}: applet {}, Hacklet {}", m.field, m.applet, m.host)).collect();
     let advice = match entry.direction {
-        Some(Direction::Newer) => "Update Genesis to open this applet.",
-        _ => "Update the applet to the current SDK, then run: genesis-applet build <dir> && genesis-applet dev install <dir>",
+        Some(Direction::Newer) => "Update Hacklet to open this applet.",
+        _ => "Update the applet to the current SDK, then run: hacklet applet build <dir> && hacklet applet dev install <dir>",
     };
     format!("{}\n{advice}", lines.join("\n"))
 }

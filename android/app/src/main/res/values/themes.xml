@@ -1,41 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Material 3, following the system appearance, in the fixed Genesis scheme. -->
-    <style name="Theme.NirvanaGenesis" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/genesis_primary</item>
-        <item name="colorOnPrimary">@color/genesis_on_primary</item>
-        <item name="colorPrimaryContainer">@color/genesis_primary_container</item>
-        <item name="colorOnPrimaryContainer">@color/genesis_on_primary_container</item>
-        <item name="colorSecondary">@color/genesis_secondary</item>
-        <item name="colorOnSecondary">@color/genesis_on_secondary</item>
-        <item name="colorSecondaryContainer">@color/genesis_secondary_container</item>
-        <item name="colorOnSecondaryContainer">@color/genesis_on_secondary_container</item>
-        <item name="colorTertiary">@color/genesis_tertiary</item>
-        <item name="colorOnTertiary">@color/genesis_on_tertiary</item>
-        <item name="colorError">@color/genesis_error</item>
-        <item name="colorOnError">@color/genesis_on_error</item>
-        <item name="colorErrorContainer">@color/genesis_error_container</item>
-        <item name="colorOnErrorContainer">@color/genesis_on_error_container</item>
-        <item name="colorSurface">@color/genesis_surface</item>
-        <item name="colorOnSurface">@color/genesis_on_surface</item>
-        <item name="colorSurfaceVariant">@color/genesis_surface_variant</item>
-        <item name="colorOnSurfaceVariant">@color/genesis_on_surface_variant</item>
-        <item name="colorSurfaceContainerLowest">@color/genesis_surface_container_lowest</item>
-        <item name="colorSurfaceContainerLow">@color/genesis_surface_container_low</item>
-        <item name="colorSurfaceContainer">@color/genesis_surface_container</item>
-        <item name="colorSurfaceContainerHigh">@color/genesis_surface_container_high</item>
-        <item name="colorSurfaceContainerHighest">@color/genesis_surface_container_highest</item>
-        <item name="colorOutline">@color/genesis_outline</item>
-        <item name="colorOutlineVariant">@color/genesis_outline_variant</item>
-        <item name="colorSurfaceInverse">@color/genesis_inverse_surface</item>
-        <item name="colorOnSurfaceInverse">@color/genesis_inverse_on_surface</item>
-        <item name="colorPrimaryInverse">@color/genesis_inverse_primary</item>
-        <item name="android:colorBackground">@color/genesis_surface</item>
-        <item name="android:windowBackground">@color/genesis_surface</item>
-        <item name="android:statusBarColor">@color/genesis_surface</item>
-        <item name="android:navigationBarColor">@color/genesis_surface</item>
+    <!-- Material 3, following the system appearance, in the fixed Hacklet scheme. -->
+    <style name="Theme.Hacklet" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/hacklet_primary</item>
+        <item name="colorOnPrimary">@color/hacklet_on_primary</item>
+        <item name="colorPrimaryContainer">@color/hacklet_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/hacklet_on_primary_container</item>
+        <item name="colorSecondary">@color/hacklet_secondary</item>
+        <item name="colorOnSecondary">@color/hacklet_on_secondary</item>
+        <item name="colorSecondaryContainer">@color/hacklet_secondary_container</item>
+        <item name="colorOnSecondaryContainer">@color/hacklet_on_secondary_container</item>
+        <item name="colorTertiary">@color/hacklet_tertiary</item>
+        <item name="colorOnTertiary">@color/hacklet_on_tertiary</item>
+        <item name="colorError">@color/hacklet_error</item>
+        <item name="colorOnError">@color/hacklet_on_error</item>
+        <item name="colorErrorContainer">@color/hacklet_error_container</item>
+        <item name="colorOnErrorContainer">@color/hacklet_on_error_container</item>
+        <item name="colorSurface">@color/hacklet_surface</item>
+        <item name="colorOnSurface">@color/hacklet_on_surface</item>
+        <item name="colorSurfaceVariant">@color/hacklet_surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/hacklet_on_surface_variant</item>
+        <item name="colorSurfaceContainerLowest">@color/hacklet_surface_container_lowest</item>
+        <item name="colorSurfaceContainerLow">@color/hacklet_surface_container_low</item>
+        <item name="colorSurfaceContainer">@color/hacklet_surface_container</item>
+        <item name="colorSurfaceContainerHigh">@color/hacklet_surface_container_high</item>
+        <item name="colorSurfaceContainerHighest">@color/hacklet_surface_container_highest</item>
+        <item name="colorOutline">@color/hacklet_outline</item>
+        <item name="colorOutlineVariant">@color/hacklet_outline_variant</item>
+        <item name="colorSurfaceInverse">@color/hacklet_inverse_surface</item>
+        <item name="colorOnSurfaceInverse">@color/hacklet_inverse_on_surface</item>
+        <item name="colorPrimaryInverse">@color/hacklet_inverse_primary</item>
+        <item name="android:colorBackground">@color/hacklet_surface</item>
+        <item name="android:windowBackground">@color/hacklet_surface</item>
+        <item name="android:statusBarColor">@color/hacklet_surface</item>
+        <item name="android:navigationBarColor">@color/hacklet_surface</item>
     </style>
 
-    <!-- Applet windows. Genesis's own splash shows the applet's icon, name and color. -->
-    <style name="Theme.NirvanaGenesis.Applet" parent="Theme.NirvanaGenesis" />
+    <!-- Applet windows. Hacklet's own splash shows the applet's icon, name and color. -->
+    <style name="Theme.Hacklet.Applet" parent="Theme.Hacklet" />
 </resources>

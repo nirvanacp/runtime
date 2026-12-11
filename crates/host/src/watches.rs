@@ -14,7 +14,7 @@ use crate::{
     host::Host,
     store,
 };
-use genesis_contracts::*;
+use hacklet_contracts::*;
 use serde_json::{Value, json};
 
 /// The longest watch id the host keeps; the page agent checks its characters.

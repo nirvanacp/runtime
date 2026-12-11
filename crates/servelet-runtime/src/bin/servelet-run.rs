@@ -1,6 +1,6 @@
 //! `servelet-run <wasm> <database> <checks.json>`: sends the health request and the requests in
 //! `checks.json` (`[{method, path, body?, caller?, expectStatus}]`) to a servelet module and
-//! prints each status and body, for comparing with `let-servelet check`. `caller` is the applet id
+//! prints each status and body, for comparing with `hacklet servelet check`. `caller` is the applet id
 //! the host would send with the request; it is empty when left out. Exits with 1 when a status
 //! differs.
 
@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use genesis_servelet_runtime::{Limits, Request, Servelet};
+use hacklet_servelet_runtime::{Limits, Request, Servelet};
 use serde_json::Value;
 
 fn run(wasm: &str, database: &str, checks: &str) -> Result<bool, String> {

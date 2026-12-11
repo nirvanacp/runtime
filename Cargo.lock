@@ -103,47 +103,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "genesis-contracts"
-version = "0.5.0"
-dependencies = [
- "serde",
- "serde_json",
- "url",
-]
-
-[[package]]
-name = "genesis-host"
-version = "0.5.0"
-dependencies = [
- "genesis-contracts",
- "genesis-servelet-runtime",
- "rusqlite",
- "serde",
- "serde_json",
- "url",
-]
-
-[[package]]
-name = "genesis-host-android"
-version = "0.5.0"
-dependencies = [
- "genesis-host",
- "jni",
-]
-
-[[package]]
-name = "genesis-servelet-runtime"
-version = "0.5.0"
-dependencies = [
- "base64",
- "getrandom",
- "rusqlite",
- "serde",
- "serde_json",
- "wasmi",
-]
-
-[[package]]
 name = "getrandom"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -152,6 +111,47 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi",
+]
+
+[[package]]
+name = "hacklet-contracts"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "hacklet-host"
+version = "0.5.0"
+dependencies = [
+ "hacklet-contracts",
+ "hacklet-servelet-runtime",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "hacklet-host-android"
+version = "0.5.0"
+dependencies = [
+ "hacklet-host",
+ "jni",
+]
+
+[[package]]
+name = "hacklet-servelet-runtime"
+version = "0.5.0"
+dependencies = [
+ "base64",
+ "getrandom",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "wasmi",
 ]
 
 [[package]]

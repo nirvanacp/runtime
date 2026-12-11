@@ -4,7 +4,7 @@ This folder is a Nirvana workspace. It is not a repository: each folder in it is
 
 | Folder | Repository | What it is |
 | --- | --- | --- |
-| `runtime/` | `nirvanacp/runtime` | Everything that runs applets on a device: today the Genesis Android app, its Rust host and the APK build |
+| `runtime/` | `nirvanacp/runtime` | Everything that runs applets on a device: today the Hacklet Android app, its Rust host and the APK build |
 | `let/` | `nirvanacp/let` | The framework applets and servelets are built with: packages, tools, the Go servelet library and the builder guidance |
 | `applets/` | none, a plain folder | Applet repositories at any depth, such as `nirvana-applets/hacker-news`; a servelet lives in its applet's repository under `servelets/<id>/` |
 | `.developer/` | private | The maintainer workspace, present only for maintainers |
