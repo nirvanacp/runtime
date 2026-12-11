@@ -1,6 +1,6 @@
 {
-  "let": {
-    "directory": "../let",
+  "hacklet": {
+    "directory": "../hacklet",
     "version": "0.0.1"
   },
   "applets": {

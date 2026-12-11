@@ -1,8 +1,8 @@
 # Checks a pull request into develop or main: the names check, then the platform checks of a
 # workspace like a developer's, with this repository in runtime/ and the framework beside it in
-# let/. The framework comes from the branch of the same name in nirvanacp/let when one exists, so
-# paired pull requests are checked together, and from its develop branch otherwise. No applets
-# folder is needed: check:packages checks the pinned releases of hacklet.packages.json.
+# hacklet/. The framework comes from the branch of the same name in nirvanacp/hacklet when one
+# exists, so paired pull requests are checked together, and from its develop branch otherwise. No
+# applets folder is needed: check:packages checks the pinned releases of hacklet.packages.json.
 name: Check
 
 on:
@@ -38,7 +38,7 @@ jobs:
         env:
           HEAD_REF: ${{ github.head_ref }}
         run: |
-          if git ls-remote --exit-code --heads https://github.com/nirvanacp/let "refs/heads/$HEAD_REF" > /dev/null; then
+          if git ls-remote --exit-code --heads https://github.com/nirvanacp/hacklet "refs/heads/$HEAD_REF" > /dev/null; then
             ref="$HEAD_REF"
           else
             ref=develop
@@ -47,9 +47,9 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: nirvanacp/let
+          repository: nirvanacp/hacklet
           ref: ${{ steps.framework.outputs.ref }}
-          path: let
+          path: hacklet
           persist-credentials: false
       # rust-toolchain.toml names the Rust version, its components and targets.
       - name: Install Rust
@@ -58,7 +58,7 @@ jobs:
           rustup show
       - run: npm ci --no-audit --no-fund
       - run: npm ci --no-audit --no-fund
-        working-directory: let
+        working-directory: hacklet
       - run: npm run typecheck
       - run: npm run check:packages
       - run: cargo build --workspace --locked

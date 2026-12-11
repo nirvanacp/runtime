@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG = 'hacklet.workspace.json';
-const DEFAULTS = { let: '../let', applets: '../applets' };
+const DEFAULTS = { hacklet: '../hacklet', applets: '../applets' };
 // Folders the applet finder never enters: they hold dependencies, build output, kit copies
 // (hacklet/, and let/ in applets not yet moved to the hacklet package), servelets or kept history,
 // never an applet of their own.
@@ -13,7 +13,7 @@ const SKIP = new Set(['node_modules', 'dist', 'build', 'published', 'hacklet', '
 const DEPTH = 6;
 const help = `Usage: npm run workspace -- <command>   (or node tools/workspace.mjs <command>)
 
-  path [let|applets]
+  path [hacklet|applets]
           print a directory named in ${CONFIG} (default applets)
   applets print every applet the finder sees in the applets folder: id and directory
   repositories
@@ -23,7 +23,7 @@ const help = `Usage: npm run workspace -- <command>   (or node tools/workspace.m
   typecheck
           build and typecheck the hacklet package in the framework checkout
 
-The workspace is a folder that holds runtime/, let/ and applets/ side by side, each its own
+The workspace is a folder that holds runtime/, hacklet/ and applets/ side by side, each its own
 repository; the applets folder holds applet repositories at any depth.`;
 
 function requireValue(condition, message) {
@@ -48,9 +48,9 @@ export function readWorkspace() {
     requireValue(typeof directory === 'string' && directory.trim(), `${CONFIG}: ${name}.directory must be a relative or absolute path`);
     directories[name] = path.resolve(root, directory);
   }
-  const version = config.let?.version ?? null;
-  requireValue(version === null || typeof version === 'string' && /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version), `${CONFIG}: let.version must be a version such as 0.0.1`);
-  return { hackletDirectory: directories.let, hackletVersion: version, appletsDirectory: directories.applets };
+  const version = config.hacklet?.version ?? null;
+  requireValue(version === null || typeof version === 'string' && /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version), `${CONFIG}: hacklet.version must be a version such as 0.0.1`);
+  return { hackletDirectory: directories.hacklet, hackletVersion: version, appletsDirectory: directories.applets };
 }
 
 /** Imports a module of the framework checkout, such as `packages/hacklet/tools/applet/manifest.mjs`. */
@@ -119,7 +119,7 @@ export function repositories() {
 export function checkLayout({ requireApplets = true } = {}) {
   const workspace = readWorkspace();
   const { hackletDirectory, appletsDirectory } = workspace;
-  requireValue(existsSync(path.join(hackletDirectory, 'packages/hacklet/package.json')), `Missing the Hacklet framework in ${hackletDirectory}. Clone nirvanacp/let there, or set let.directory in ${CONFIG}.`);
+  requireValue(existsSync(path.join(hackletDirectory, 'packages/hacklet/package.json')), `Missing the Hacklet framework in ${hackletDirectory}. Clone nirvanacp/hacklet there, or set hacklet.directory in ${CONFIG}.`);
   requireValue(!requireApplets || existsSync(appletsDirectory), `Missing the applets folder ${appletsDirectory}. Create it and clone applet repositories into it, or set applets.directory in ${CONFIG}.`);
   return { ...workspace, applets: findApplets(appletsDirectory) };
 }
@@ -151,9 +151,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     if (command === 'path') {
       const name = process.argv[3] ?? 'applets';
-      requireValue(name === 'applets' || name === 'let', `Unknown directory ${name}; use let or applets`);
+      requireValue(name === 'applets' || name === 'hacklet', `Unknown directory ${name}; use hacklet or applets`);
       const { hackletDirectory, appletsDirectory } = readWorkspace();
-      console.log(name === 'let' ? hackletDirectory : appletsDirectory);
+      console.log(name === 'hacklet' ? hackletDirectory : appletsDirectory);
     }
     else if (command === 'applets') for (const [id, directory] of [...findApplets()].sort()) console.log(`${id}\t${directory}`);
     else if (command === 'repositories') for (const directory of repositories()) console.log(directory);

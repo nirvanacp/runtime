@@ -7,8 +7,8 @@
 # uploads the files as a workflow artifact only.
 #
 # The job builds a workspace like a developer's: this repository in runtime/ and the framework
-# beside it in let/, where hacklet.workspace.json looks by default, at the hacklet version that file
-# names. Release builds bundle the published applet releases hacklet.packages.json pins, so no
+# beside it in hacklet/, where hacklet.workspace.json looks by default, at the hacklet version that
+# file names. Release builds bundle the published applet releases hacklet.packages.json pins, so no
 # applets folder is needed.
 name: App release
 
@@ -92,24 +92,24 @@ jobs:
       - name: Read the framework version
         id: framework
         run: |
-          version="$(node -p 'require("./hacklet.workspace.json").let?.version ?? ""')"
+          version="$(node -p 'require("./hacklet.workspace.json").hacklet?.version ?? ""')"
           if [ -z "$version" ]; then
-            echo "::error::hacklet.workspace.json names no let.version."
+            echo "::error::hacklet.workspace.json names no hacklet.version."
             exit 1
           fi
           echo "hacklet $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: nirvanacp/let
+          repository: nirvanacp/hacklet
           ref: hacklet-v${{ steps.framework.outputs.version }}
-          path: let
+          path: hacklet
           persist-credentials: false
       - name: Check the framework version
         env:
           VERSION: ${{ steps.framework.outputs.version }}
         run: |
-          package="$(node -p 'require("../let/packages/hacklet/package.json").version')"
+          package="$(node -p 'require("../hacklet/packages/hacklet/package.json").version')"
           if [ "$package" != "$VERSION" ]; then
             echo "::error::The tag hacklet-v$VERSION holds hacklet $package; hacklet.workspace.json names $VERSION."
             exit 1
@@ -146,7 +146,7 @@ jobs:
             "platforms;android-37.0" "build-tools;36.0.0" "ndk;$NDK_VERSION"
       - run: npm ci --no-audit --no-fund
       - run: npm ci --no-audit --no-fund
-        working-directory: let
+        working-directory: hacklet
       # The platform checks, in the order of the platform verification table.
       - run: cargo build -p hacklet-contracts -p hacklet-host -p hacklet-host-android
       - run: cargo clippy -p hacklet-host -p hacklet-host-android -p hacklet-servelet-runtime -- -D warnings

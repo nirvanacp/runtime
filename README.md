@@ -58,7 +58,7 @@ Hacklet is split into sibling repositories that sit side by side in one workspac
 | Project | Location in the workspace | What it is |
 | --- | --- | --- |
 | Runtime | `runtime/`, this repository | Everything that runs applets on a device. Today that is the Hacklet Android app: the Java shell, the Rust host, the servelet runtime and the APK build |
-| [Hacklet](https://github.com/nirvanacp/let) | `let/` | The framework applets and servelets are built with: the `hacklet` npm package (the SDK, the contracts and the `hacklet applet` and `hacklet servelet` commands), the Go servelet library, and the instructions coding agents follow |
+| [Hacklet](https://github.com/nirvanacp/hacklet) | `hacklet/` | The framework applets and servelets are built with: the `hacklet` npm package (the SDK, the contracts and the `hacklet applet` and `hacklet servelet` commands), the Go servelet library, and the instructions coding agents follow |
 | Applets | `applets/` | A plain folder of applet repositories, at any depth, such as the [examples](#example-applets). An applet's servelet lives in its own repository, under `servelets/<id>/` |
 
 If you want to build an app, you only need the `hacklet` package and the Hacklet Dev build. You don't need this repository, and you don't need to read any Java or Rust.
@@ -106,7 +106,7 @@ This section is for people who build or test applets and only need the app, not 
 
 ### What Hacklet is
 
-Hacklet is the Android app that runs applets. An applet is a bundle built with [Hacklet](https://github.com/nirvanacp/let). It holds:
+Hacklet is the Android app that runs applets. An applet is a bundle built with [Hacklet](https://github.com/nirvanacp/hacklet). It holds:
 
 - its own UI, a web app;
 - a page module that runs inside the website's pages;
@@ -197,7 +197,7 @@ A servelet whose `servelet.json` is not valid, whose interface version differs, 
 
 ## Build your own applet
 
-Applets are built with [Hacklet](https://github.com/nirvanacp/let), in any directory; its [quick start](https://github.com/nirvanacp/let#quick-start) takes you from nothing to an applet on a device. You need Node 24.15.0 or later, a device or emulator with the Hacklet developer build ([download](#download)) reachable over `adb`, and Go 1.24 or later if your app needs a servelet. You don't need this repository.
+Applets are built with [Hacklet](https://github.com/nirvanacp/hacklet), in any directory; its [quick start](https://github.com/nirvanacp/hacklet#quick-start) takes you from nothing to an applet on a device. You need Node 24.15.0 or later, a device or emulator with the Hacklet developer build ([download](#download)) reachable over `adb`, and Go 1.24 or later if your app needs a servelet. You don't need this repository.
 
 ```sh
 npx hacklet@0.0.1 applet create my-applet --origin https://example.com --name "Example"
@@ -212,7 +212,7 @@ npx hacklet applet dev install . --device emulator-5554 --application hacklet.ni
 
 > Read hacklet/AGENTS.md. Build an app for https://example.com that keeps my reading list with tags and lets me search it.
 
-The agent decides whether the app needs a servelet, inspects the website, writes the page module, the screens and the backend, and checks the result on the device. The [getting started guide](https://github.com/nirvanacp/let/blob/develop/factory/applets/guides/getting-started.md) walks through the first watch and the first input, and the [publishing guide](https://github.com/nirvanacp/let/blob/develop/factory/applets/guides/publishing.md) covers releases that people add to Hacklet from GitHub.
+The agent decides whether the app needs a servelet, inspects the website, writes the page module, the screens and the backend, and checks the result on the device. The [getting started guide](https://github.com/nirvanacp/hacklet/blob/develop/factory/applets/guides/getting-started.md) walks through the first watch and the first input, and the [publishing guide](https://github.com/nirvanacp/hacklet/blob/develop/factory/applets/guides/publishing.md) covers releases that people add to Hacklet from GitHub.
 
 ## Build the Hacklet app
 
@@ -228,13 +228,13 @@ Requirements:
 A debug build builds the bundled applets from their source, so it needs the whole workspace. Clone the repositories side by side in an empty folder:
 
 ```sh
-git clone -b develop https://github.com/nirvanacp/let.git let
+git clone -b develop https://github.com/nirvanacp/hacklet.git hacklet
 git clone -b develop https://github.com/nirvanacp/runtime.git runtime
 mkdir applets
 git -C applets clone -b develop https://github.com/nirvana-applets/hacker-news.git   # and any other applet
 
-(cd let && npm ci && npm run typecheck)
-node let/scripts/link-framework.mjs applets/hacker-news   # each applet builds against the framework checkout
+(cd hacklet && npm ci && npm run typecheck)
+node hacklet/scripts/link-framework.mjs applets/hacker-news   # each applet builds against the framework checkout
 
 cd runtime
 npm ci
@@ -246,11 +246,11 @@ npm run build                  # native library, packages and bundled applets
 ANDROID_SERIAL=emulator-5554 android/gradlew -p android :app:installDebug
 ```
 
-A selected applet missing from the applets folder is taken from its pinned release instead. A release-type build takes every bundled applet from its pinned published release, so it needs this repository and the framework at the tag `hacklet-v<version>`, where `<version>` is `let.version` in `hacklet.workspace.json`, but no applet source:
+A selected applet missing from the applets folder is taken from its pinned release instead. A release-type build takes every bundled applet from its pinned published release, so it needs this repository and the framework at the tag `hacklet-v<version>`, where `<version>` is `hacklet.version` in `hacklet.workspace.json`, but no applet source:
 
 ```sh
-git clone -b hacklet-v<version> https://github.com/nirvanacp/let.git let   # let.version in runtime/hacklet.workspace.json
-(cd let && npm ci)
+git clone -b hacklet-v<version> https://github.com/nirvanacp/hacklet.git hacklet   # hacklet.version in runtime/hacklet.workspace.json
+(cd hacklet && npm ci)
 cd runtime
 npm ci
 android/gradlew -p android :app:assembleRelease     # app-release.apk; :app:bundleRelease writes the .aab
@@ -278,11 +278,11 @@ Without all four, `release` is unsigned and `developer` is signed with the debug
 
 ### Releases
 
-A merge to `main` runs [app-release.yml](.github/workflows/app-release.yml), which releases `versionName` from `android/app/build.gradle.kts` unless this repository already has the tag `v<versionName>`. It checks this repository out to `runtime/` and the framework, at the tag `hacklet-v<version>` for the `let.version` in `hacklet.workspace.json`, to `let/` beside it, runs the checks, builds `assembleRelease`, `bundleRelease` and `assembleDeveloper`, signs them with the key in the repository's secrets, makes the build provenance attestations, and publishes the files listed under [download](#download) as a GitHub release of this repository, tagged `v<versionName>` on the released commit. A merge that leaves `versionName` unchanged releases nothing. Running the workflow by hand on `main` releases the same way; from another branch it is a dry run: it signs with a throwaway key and keeps the files as a workflow artifact.
+A merge to `main` runs [app-release.yml](.github/workflows/app-release.yml), which releases `versionName` from `android/app/build.gradle.kts` unless this repository already has the tag `v<versionName>`. It checks this repository out to `runtime/` and the framework, at the tag `hacklet-v<version>` for the `hacklet.version` in `hacklet.workspace.json`, to `hacklet/` beside it, runs the checks, builds `assembleRelease`, `bundleRelease` and `assembleDeveloper`, signs them with the key in the repository's secrets, makes the build provenance attestations, and publishes the files listed under [download](#download) as a GitHub release of this repository, tagged `v<versionName>` on the released commit. A merge that leaves `versionName` unchanged releases nothing. Running the workflow by hand on `main` releases the same way; from another branch it is a dry run: it signs with a throwaway key and keeps the files as a workflow artifact.
 
 ### Applets in the app
 
-A debug or developer build accepts `hacklet applet dev install` over `adb`. A release build refuses it. Release builds install the applets bundled into the APK and the applets people add from **Add applet** in the Hacklet menu, from a public GitHub repository or a downloaded bundle file. Hacklet shows each build's origins and capabilities for review before installing it, and offers updates from the same source. In an applet repository, CI rebuilds every tagged version and publishes the release only when the rebuild matches the committed build; the [publishing guide](https://github.com/nirvanacp/let/blob/develop/factory/applets/guides/publishing.md) covers versions, tags and the reusable workflows, which live in the Hacklet repository.
+A debug or developer build accepts `hacklet applet dev install` over `adb`. A release build refuses it. Release builds install the applets bundled into the APK and the applets people add from **Add applet** in the Hacklet menu, from a public GitHub repository or a downloaded bundle file. Hacklet shows each build's origins and capabilities for review before installing it, and offers updates from the same source. In an applet repository, CI rebuilds every tagged version and publishes the release only when the rebuild matches the committed build; the [publishing guide](https://github.com/nirvanacp/hacklet/blob/develop/factory/applets/guides/publishing.md) covers versions, tags and the reusable workflows, which live in the Hacklet repository.
 
 `hacklet.packages.json` lists the applets bundled into the APK, by applet id: the `id` in the applet's `applet.json`, wherever its repository sits in the applets folder. An entry such as `{ "id": "hn-bookmarks", "drawer": true }` also gives that applet its own icon in the Android app drawer, drawn from the manifest's `shell.icon` and accent color. An entry's `release` object pins the applet's published GitHub release:
 
@@ -295,17 +295,17 @@ A release or developer build bundles only pinned releases, and fails when a sele
 
 ## Workspace
 
-`hacklet.workspace.json` says where the framework checkout and the applets folder are, and which `hacklet` version the app builds with (`let.version`; the release workflow checks out the tag `hacklet-v<version>`, and `npm run check:packages` warns when the checkout has another version). Each `directory` is relative to this repository or absolute; the defaults are the siblings `../let` and `../applets`. `npm run workspace -- <command>` reads it:
+`hacklet.workspace.json` says where the framework checkout and the applets folder are, and which `hacklet` version the app builds with (`hacklet.version`; the release workflow checks out the tag `hacklet-v<version>`, and `npm run check:packages` warns when the checkout has another version). Each `directory` is relative to this repository or absolute; the defaults are the siblings `../hacklet` and `../applets`. `npm run workspace -- <command>` reads it:
 
 | Command | What it does |
 | --- | --- |
-| `path [let\|applets]` | Prints the framework checkout or the applets folder (default) |
+| `path [hacklet\|applets]` | Prints the framework checkout or the applets folder (default) |
 | `applets` | Lists every applet in the applets folder: its id and directory. The finder looks up to six folders deep, stops at a folder with `applet.json`, and skips hidden folders, `node_modules`, build output, kit copies and `servelets` |
 | `repositories` | Prints this repository, the framework checkout and every git repository in the applets folder |
 | `check` | Fails with what to fix when the framework checkout or the applets folder is missing, or two applets share an id |
 | `typecheck` | Builds and typechecks the `hacklet` package in the framework checkout (also `npm run typecheck`) |
 
-The framework is its own npm workspace with its own lockfile; this repository has no npm dependencies of its own and imports the `hacklet` package's tools from the framework checkout. Each applet repository installs the framework from the checkout with `node let/scripts/link-framework.mjs <applet repository>`, which packs `let/packages/hacklet` and installs it into the applet's `node_modules` without saving. A debug build of Hacklet runs it by itself for each bundled applet when the framework files changed since the last run. `hacklet applet publish` refuses a `hacklet` package that differs from the applet's committed lockfile, so a local framework never reaches a release.
+The framework is its own npm workspace with its own lockfile; this repository has no npm dependencies of its own and imports the `hacklet` package's tools from the framework checkout. Each applet repository installs the framework from the checkout with `node hacklet/scripts/link-framework.mjs <applet repository>`, which packs `hacklet/packages/hacklet` and installs it into the applet's `node_modules` without saving. A debug build of Hacklet runs it by itself for each bundled applet when the framework files changed since the last run. `hacklet applet publish` refuses a `hacklet` package that differs from the applet's committed lockfile, so a local framework never reaches a release.
 
 ## Repository map
 
@@ -351,8 +351,8 @@ Work in this workspace falls into three layers, each with its own instructions:
 | Layer | Covers | Instructions |
 | --- | --- | --- |
 | Platform | This repository and the framework's package, tools and guidance | [AGENTS.md](AGENTS.md) |
-| Applets | An applet's page module, screens, rules and data | `let/factory/applets/AGENTS.md` |
-| Servelets | An applet's Go backend | `let/factory/servelets/AGENTS.md` |
+| Applets | An applet's page module, screens, rules and data | `hacklet/factory/applets/AGENTS.md` |
+| Servelets | An applet's Go backend | `hacklet/factory/servelets/AGENTS.md` |
 
 The instructions are written for coding agents and read just as well for people. [AGENTS.md](AGENTS.md) holds the rules for every repository of the workspace; copy [workspace/AGENTS.md](workspace/AGENTS.md) into the workspace folder so an agent started there finds it. They cover the workspace repositories, worktrees, branch names (`feat/…`, `fix/…`, `docs/…`), the commit format `feat/(<area>): message`, and the checks to run before committing. Pull requests go to `develop`, where [check.yml](.github/workflows/check.yml) runs `npm run check:names`, the typecheck, the package checks and the Rust build, lints and tests. Run `sh tools/git-hooks/install.sh` once after cloning, and again after cloning another applet repository, to install the branch name hooks in every repository of the workspace.
 
