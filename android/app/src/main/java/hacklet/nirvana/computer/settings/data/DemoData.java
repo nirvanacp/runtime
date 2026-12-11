@@ -195,6 +195,7 @@ public final class DemoData {
         ContextSlot primary = new ContextSlot();
         primary.name = "primary"; primary.url = "news.ycombinator.com/item?id=4213…"; primary.document = "Document #37 ready"; primary.ready = true;
         runtime.contexts.add(primary);
+        runtime.contextsDeclared = 1;
         runtime.watches = 3;
         runtime.lastSnapshot = "1.2 s ago";
         runtime.inputsToday = 41;
@@ -391,7 +392,7 @@ public final class DemoData {
         info.documentProtocol = "1";
         info.sdkVersion = "0.0.0";
         info.serveletAbi = "1";
-        info.limits.add(new String[] {"Contexts per applet", "3"});
+        info.limits.add(new String[] {"Contexts per applet", "No limit, 3 advised"});
         info.limits.add(new String[] {"Document size", "32 KB"});
         info.limits.add(new String[] {"Servelet request", "256 KiB / 5 s"});
         info.limits.add(new String[] {"Servelet memory", "256 MiB"});

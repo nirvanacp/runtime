@@ -329,7 +329,7 @@ Other device runtimes are meant to sit beside `android/`, sharing `crates/`.
 What works today, on Android emulators and a physical Samsung phone:
 
 - the runtime: manifest schema 6, bundle format 3, document protocol 3, page control API 1, with the `hacklet` package at `0.0.1`;
-- up to three website contexts per applet, on WebView or GeckoView;
+- one or more website contexts per applet, on WebView or GeckoView;
 - applet storage, HTTPS services with pinned certificates, and servelets on the phone;
 - installing applets from GitHub releases or bundle files, with review and updates;
 - a release workflow that builds the signed app, the App Bundle and Hacklet Dev when a new version reaches `main`;
