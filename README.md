@@ -42,7 +42,7 @@ An applet can:
 └──────────────┘     └──────────────┘     └──────────────┘
 ```
 
-- **Contexts** are the live website sessions an applet declares, up to three. Each is an Android WebView (or GeckoView, chosen per applet) with its own history, loading the real website with your cookies. A context stays hidden while the applet shows its own screen for the page, and appears in place when it doesn't.
+- **Contexts** are the live website sessions an applet declares, one or more. Each is an Android WebView (or GeckoView, chosen per applet) with its own history, loading the real website with your cookies. A context stays hidden while the applet shows its own screen for the page, and appears in place when it doesn't.
 - **The page agent** is Hacklet code that runs inside every page on the applet's declared origins, before the website's scripts. The UI asks it to read the page into keyed JSON records, either with a JSON read specification or with readers in the applet's own page module. A watch sends the records once, then only what changes. The page agent also runs inputs on the page: click, fill, type, select, submit and more. It refuses password, one-time-code and payment fields.
 - **The applet UI** is a web app in its own WebView, built with any web framework. React bindings are included. For each page it decides whether to show its own screen or the website; the router helper makes that choice from a route table unless the applet sets its own rules.
 - **The host** is a Rust core that every message passes through. It counts each page load as a separate document, so an answer from a page the user has already left is dropped instead of shown. It owns the applet's storage, the deadlines and the limits.
@@ -112,7 +112,7 @@ Hacklet is the Android app that runs applets. An applet is a bundle built with [
 - a page module that runs inside the website's pages;
 - an optional servelet.
 
-Hacklet opens the applet's websites in up to three contexts, hidden while the applet shows its own screens. Each applet has a Hacklet menu with:
+Hacklet opens the applet's websites in its contexts, hidden while the applet shows its own screens. Each applet has a Hacklet menu with:
 
 - **Open Hacklet**, back to the list of applets, where **Add applet** installs one;
 - **Reload**, **Open in browser** and **Copy link**;
@@ -181,7 +181,7 @@ A servelet is a Go backend compiled to WebAssembly and bundled in the applet. Th
 
 | Limit | Value |
 | --- | --- |
-| Website contexts per applet | 3 |
+| Website contexts per applet | No limit; each started one is a live WebView, so `hacklet applet check` warns above 3 |
 | Servelet request body and reply body | 256 KiB each |
 | Servelet time per request | 5 s (10 times more for the module's start) |
 | Servelet memory | 256 MiB |
