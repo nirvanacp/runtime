@@ -1,4 +1,4 @@
-// Throwaway spike: does the Genesis bridge work in GeckoView? Not part of the Genesis build.
+// Throwaway spike: does the Hacklet bridge work in GeckoView? Not part of the Hacklet build.
 pluginManagement {
     repositories {
         google()

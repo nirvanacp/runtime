@@ -1,6 +1,6 @@
-import { importLet } from '../../tools/workspace.mjs';
+import { importHacklet } from '../../tools/workspace.mjs';
 
-const { manageService } = await importLet('packages/applet-tools/src/services.mjs');
+const { manageService } = await importHacklet('packages/hacklet/tools/applet/services.mjs');
 const [action, directory, device, ...extra] = process.argv.slice(2);
 try {
   if (!action || !directory || !device || extra.length) throw new Error('Usage: node android/tools/services.mjs start|status|stop|provision <applet-directory> <adb-device>');

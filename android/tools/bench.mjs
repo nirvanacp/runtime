@@ -1,21 +1,21 @@
-// Measures Genesis on one Android device: CPU and memory of the app and its renderer
+// Measures Hacklet on one Android device: CPU and memory of the app and its renderer
 // processes, and the time from launch to an applet's first data. Prints one JSON line.
 //
 // Scenarios:
 //   idle     samples for --seconds while nobody touches the device.
 //   journey  samples for --seconds while the operator, or another script, drives the device.
 //            Start the journey right after the script prints "sampling".
-//   cold     force-stops Genesis, opens the applet with the intent its home-screen shortcut uses
+//   cold     force-stops Hacklet, opens the applet with the intent its home-screen shortcut uses
 //            (a debug build, whose entry activity is exported),
 //            and waits (up to --seconds) for the shell's first page.emit to the applet's screens.
-//            Needs `adb -s <serial> shell setprop debug.genesis.perf.trace 1` before it runs.
+//            Needs `adb -s <serial> shell setprop debug.hacklet.perf.trace 1` before it runs.
 //
 // CPU is the utime and stime of every thread (/proc/<pid>/task/*/stat) over the window, in ms
 // of CPU per second. PSS is TOTAL PSS from `dumpsys meminfo <pid>` at the end. Renderers are the
 // app's own child processes (`<package>:*`, such as WebView's sandboxed_process or GeckoView's
 // tab) and WebView's sandboxed processes (`com.google.android.webview:sandboxed_process*`).
 // Close other apps that use WebView first, or their renderers count too. The script clears the
-// device log at start and reports the GenesisPerf lines written during the window.
+// device log at start and reports the HackletPerf lines written during the window.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
@@ -23,8 +23,8 @@ import path from 'node:path';
 
 const usage = 'Usage: node android/tools/bench.mjs --device <serial> --applet <id> --scenario idle|cold|journey --seconds <n> [--label <text>] [--package <name>]';
 const SCENARIOS = ['idle', 'cold', 'journey'];
-const ENTRY_ACTIVITY = 'app.nirvana.genesis.AppletEntryActivity';
-const OPEN_APPLET = 'app.nirvana.genesis.OPEN_APPLET';
+const ENTRY_ACTIVITY = 'hacklet.nirvana.computer.AppletEntryActivity';
+const OPEN_APPLET = 'hacklet.nirvana.computer.OPEN_APPLET';
 const FIRST_EMIT = /firstEmit (\S+)/;
 const TRACE_EVENTS_MAX = 500;
 
@@ -36,7 +36,7 @@ function fail(message) {
 
 function parse(argv) {
   if (argv.length === 0) fail('No arguments.');
-  const options = { package: 'app.nirvana.genesis', label: '' };
+  const options = { package: 'hacklet.nirvana.computer', label: '' };
   for (let i = 0; i < argv.length; i += 2) {
     const name = argv[i]?.replace(/^--/, '');
     const value = argv[i + 1];
@@ -101,9 +101,9 @@ function pss(pid) {
   return match ? Number(match[1]) : null;
 }
 
-/** GenesisPerf lines of the device log, with their epoch milliseconds. */
+/** HackletPerf lines of the device log, with their epoch milliseconds. */
 function traceLines() {
-  return shell('logcat -d -v epoch -s GenesisPerf:I GenesisBench:I').split('\n').flatMap(line => {
+  return shell('logcat -d -v epoch -s HackletPerf:I HackletBench:I').split('\n').flatMap(line => {
     const match = line.match(/^\s*(\d+)\.(\d{3})\s+\d+\s+\d+\s+\w\s+(\S+)\s*:\s?(.*)$/);
     return match ? [{ t: Number(match[1]) * 1000 + Number(match[2]), tag: match[3], message: match[4] }] : [];
   });
@@ -111,10 +111,10 @@ function traceLines() {
 
 function launchApplet() {
   // The entry activity is exported in debug builds only, so a release build refuses this start.
-  const intent = `am start -a ${OPEN_APPLET} -d genesis-applet:${options.applet} -n ${options.package}/${ENTRY_ACTIVITY}`;
+  const intent = `am start -a ${OPEN_APPLET} -d hacklet-applet:${options.applet} -n ${options.package}/${ENTRY_ACTIVITY}`;
   let output;
   try {
-    output = shell(`log -t GenesisBench launch; ${intent} 2>&1`);
+    output = shell(`log -t HackletBench launch; ${intent} 2>&1`);
   } catch (error) {
     output = `${error.stdout ?? ''}${error.stderr ?? ''}` || error.message;
   }
@@ -128,7 +128,7 @@ async function main() {
   let start;
   let found;
   if (options.scenario === 'cold') {
-    if (shell('getprop debug.genesis.perf.trace').trim() !== '1') throw new Error('cold needs: adb -s <serial> shell setprop debug.genesis.perf.trace 1');
+    if (shell('getprop debug.hacklet.perf.trace').trim() !== '1') throw new Error('cold needs: adb -s <serial> shell setprop debug.hacklet.perf.trace 1');
     shell(`am force-stop ${options.package}`);
     shell('logcat -c');
     launchApplet();
@@ -137,7 +137,7 @@ async function main() {
     while (Date.now() < deadline) {
       await sleep(250);
       const lines = traceLines();
-      launch ??= lines.find(line => line.tag === 'GenesisBench')?.t ?? null;
+      launch ??= lines.find(line => line.tag === 'HackletBench')?.t ?? null;
       const emit = lines.find(line => FIRST_EMIT.exec(line.message)?.[1] === options.applet);
       if (launch !== null && emit) { coldMs = emit.t - launch; break; }
     }
@@ -145,8 +145,8 @@ async function main() {
     found = processes();
     if (!found.app) throw new Error(`${options.package} is not running.`);
     // Fresh processes start at zero CPU, so the window runs from the launch to this mark.
-    shell('log -t GenesisBench end');
-    const end = traceLines().findLast(line => line.tag === 'GenesisBench' && line.message === 'end')?.t;
+    shell('log -t HackletBench end');
+    const end = traceLines().findLast(line => line.tag === 'HackletBench' && line.message === 'end')?.t;
     start = { window: launch !== null && end ? (end - launch) / 1000 : null, ticks: new Map() };
   } else {
     found = processes();
@@ -160,7 +160,7 @@ async function main() {
   const end = sample([found.app, ...found.renderers.map(r => r.pid)]);
   const window = Math.max(start.window ?? end.uptime - start.uptime, 0.001);
   const cpu = pid => Math.round(((end.ticks.get(pid) ?? 0) - (start.ticks.get(pid) ?? 0)) * 1000 / tick / window * 10) / 10;
-  const trace = traceLines().filter(line => line.tag === 'GenesisPerf');
+  const trace = traceLines().filter(line => line.tag === 'HackletPerf');
   const result = {
     label: options.label,
     applet: options.applet,

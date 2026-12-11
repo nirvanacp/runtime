@@ -23,7 +23,7 @@ mod store;
 mod watches;
 mod writer;
 
-use genesis_contracts::{ShellCommand, ShellEvent};
+use hacklet_contracts::{ShellCommand, ShellEvent};
 use host::Host;
 pub use sink::{EventSink, Level, Logger};
 use std::{
@@ -66,7 +66,7 @@ pub fn dispatch(input: &str) -> String {
                     let _ = catch_unwind(AssertUnwindSafe(|| host.dispatch(attach)));
                 }
             });
-            vec![ShellCommand::ShowError { applet_id: None, message: "Native host failed. Restart Genesis.".into() }]
+            vec![ShellCommand::ShowError { applet_id: None, message: "Native host failed. Restart Hacklet.".into() }]
         }
     };
     serde_json::to_string(&commands)
@@ -74,20 +74,20 @@ pub fn dispatch(input: &str) -> String {
 }
 
 /// Starts the worker threads once per process, for the app's files directory `dir`: storage in
-/// `genesis.sqlite3`, servelets under `servelets/`, the watch store under `applets/`, and the
+/// `hacklet.sqlite3`, servelets under `servelets/`, the watch store under `applets/`, and the
 /// debug log's answers. A worker already running is left as it is. They answer through `sink`;
 /// servelet log lines go to `logger`.
 pub fn start(dir: &Path, sink: Arc<dyn EventSink>, logger: Arc<dyn Logger>) -> Result<(), String> {
     catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
         if !storage_worker::initialized() {
-            storage_worker::start(dir.join("genesis.sqlite3"), sink.clone())?;
+            storage_worker::start(dir.join("hacklet.sqlite3"), sink.clone())?;
         }
         if !servelets::initialized() {
             servelets::start(dir.join("servelets"), sink.clone(), logger)?;
         }
         if !store::initialized() {
             // The host never changes its limits, so the default is the limit it uses.
-            store::start(dir.join("applets"), genesis_contracts::Limits::default().document_ready_ms, sink.clone())?;
+            store::start(dir.join("applets"), hacklet_contracts::Limits::default().document_ready_ms, sink.clone())?;
         }
         if !debug_log::delivers() {
             debug_log::set_delivery(sink);

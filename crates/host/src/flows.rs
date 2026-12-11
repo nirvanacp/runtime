@@ -13,7 +13,7 @@ use crate::{
     servelets::{self, ErasedServelet, LocalServelet},
     storage_worker,
 };
-use genesis_contracts::*;
+use hacklet_contracts::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -26,9 +26,9 @@ use std::{
 /// The launcher's automatic check runs at most this often.
 const AUTO_CHECK_MS: u64 = 6 * 60 * 60 * 1000;
 const BUSY: &str = "Another applet operation is in progress";
-const FETCH_DIRECTORY: &str = "genesis-fetch";
+const FETCH_DIRECTORY: &str = "hacklet-fetch";
 
-/// Updates found by the last check, shown as launcher badges. `files/genesis/updates.json`.
+/// Updates found by the last check, shown as launcher badges. `files/hacklet/updates.json`.
 #[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Updates {
@@ -189,13 +189,13 @@ fn parse_json(text: &str) -> Result<Value, String> {
 fn compatibility(record: &ReleaseRecord) -> (bool, Option<String>) {
     match compat::evaluate_release(&record.compat) {
         Compatibility::Current => (true, None),
-        Compatibility::Incompatible { direction: Direction::Newer, .. } => (false, Some("Needs a newer Genesis".into())),
-        Compatibility::Incompatible { .. } => (false, Some("Built for an older Genesis".into())),
+        Compatibility::Incompatible { direction: Direction::Newer, .. } => (false, Some("Needs a newer Hacklet".into())),
+        Compatibility::Incompatible { .. } => (false, Some("Built for an older Hacklet".into())),
     }
 }
 
-/// A release record that needs a newer Genesis, so updating Genesis would let it install.
-fn needs_newer_genesis(record: &ReleaseRecord) -> bool {
+/// A release record that needs a newer Hacklet, so updating Hacklet would let it install.
+fn needs_newer_hacklet(record: &ReleaseRecord) -> bool {
     matches!(compat::evaluate_release(&record.compat), Compatibility::Incompatible { direction: Direction::Newer, .. })
 }
 
@@ -272,11 +272,11 @@ fn branch_candidate(repository: (u64, &str), branch: &str, commit: &str, applet_
     Candidate { source, bundle_url, compatible, note, record, release: ReleaseNotes::default() }
 }
 
-/// A bundle that runs on this Genesis; any other is refused before review.
+/// A bundle that runs on this Hacklet; any other is refused before review.
 fn current_bundle(payload: &str) -> Result<(Box<Bundle>, VerifiedFiles), String> {
     match imports::verify(payload).map_err(|e| e.message)? {
         Verified::Current { bundle, files } => Ok((bundle, files)),
-        Verified::Incompatible(bundle) => Err(format!("{} was built for another Genesis and cannot be installed", bundle.name)),
+        Verified::Incompatible(bundle) => Err(format!("{} was built for another Hacklet and cannot be installed", bundle.name)),
     }
 }
 
@@ -304,16 +304,16 @@ impl Host {
     }
 
     fn cache(&self) -> Option<Cache> {
-        Some(Cache { directory: self.files_path("genesis/github-cache")? })
+        Some(Cache { directory: self.files_path("hacklet/github-cache")? })
     }
 
     pub fn load_updates(&mut self) {
-        let stored = self.files_path("genesis/updates.json").and_then(|p| fs::read(p).ok());
+        let stored = self.files_path("hacklet/updates.json").and_then(|p| fs::read(p).ok());
         self.updates = stored.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
     }
 
     fn save_updates(&self) {
-        if let (Some(path), Ok(encoded)) = (self.files_path("genesis/updates.json"), serde_json::to_vec(&self.updates)) {
+        if let (Some(path), Ok(encoded)) = (self.files_path("hacklet/updates.json"), serde_json::to_vec(&self.updates)) {
             let _ = crate::applets::write_atomic(&path, &encoded);
         }
     }
@@ -386,7 +386,7 @@ impl Host {
     }
 
     /// Asks the shell for `url`. API requests carry the cached ETag and are refused while
-    /// GitHub's rate limit is spent. `to_file` downloads into `files/genesis-fetch/`.
+    /// GitHub's rate limit is spent. `to_file` downloads into `files/hacklet-fetch/`.
     fn request(&mut self, url: String, step: Step, max_bytes: u64, to_file: bool) -> Result<(), String> {
         let now_s = now_ms() / 1000;
         if fetch::is_api(&url) && self.rate_reset_s > now_s {
@@ -397,7 +397,7 @@ impl Host {
         let request_id = format!("fetch-{}-{}", now_ms(), self.next_request);
         let etag = fetch::is_api(&url).then(|| self.cache().and_then(|c| c.get(&url)).and_then(|c| c.etag)).flatten();
         let file = match to_file {
-            true => Some(self.files_path(FETCH_DIRECTORY).ok_or("Genesis is not attached")?.join(format!("{request_id}.bundle.json"))),
+            true => Some(self.files_path(FETCH_DIRECTORY).ok_or("Hacklet is not attached")?.join(format!("{request_id}.bundle.json"))),
             false => None,
         };
         let command = fetch::command(&request_id, &url, max_bytes, etag, file.as_ref().map(|f| f.to_string_lossy().into_owned()))?;
@@ -674,7 +674,7 @@ impl Host {
             };
             let candidate = candidate.cloned().ok_or_else(|| format!("{applet_id} has no such version"))?;
             if !candidate.compatible {
-                return Err(candidate.note.unwrap_or_else(|| "This version does not run on this Genesis".into()));
+                return Err(candidate.note.unwrap_or_else(|| "This version does not run on this Hacklet".into()));
             }
             self.download(candidate, version.is_some())
         })();
@@ -694,7 +694,7 @@ impl Host {
     // -----------------------------------------------------------------------------------------
     // Reviewing and installing
 
-    /// Verifies the bundle file and asks the user. The bundle must run on this Genesis.
+    /// Verifies the bundle file and asks the user. The bundle must run on this Hacklet.
     fn review_bundle(
         &mut self,
         file: PathBuf,
@@ -971,7 +971,7 @@ impl Host {
     // -----------------------------------------------------------------------------------------
     // Files and development builds
 
-    /// A bundle the shell copied into `files/genesis-fetch/`, with the release record the user
+    /// A bundle the shell copied into `files/hacklet-fetch/`, with the release record the user
     /// picked beside it. A record whose source is the installed GitHub source keeps that source.
     pub fn review_file(&mut self, path: &str, release: Option<&str>) {
         let file = PathBuf::from(path);
@@ -979,7 +979,7 @@ impl Host {
         let plain = file.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
         let inside = plain && self.files_path(FETCH_DIRECTORY).is_some_and(|d| file.starts_with(d));
         if !inside {
-            return self.out.push(ShellCommand::ShowError { applet_id: None, message: "Genesis reads files only from its own folder".into() });
+            return self.out.push(ShellCommand::ShowError { applet_id: None, message: "Hacklet reads files only from its own folder".into() });
         }
         if let Err(message) = self.begin(Kind::File, Stage::Reviewing) {
             let _ = fs::remove_file(&file);
@@ -1000,7 +1000,7 @@ impl Host {
                     if record.source.as_ref().is_some_and(|s| s.repository.id == repository_id && s.path == path) =>
                 {
                     let origin = record.source.as_ref().expect("matched above");
-                    warnings.push(format!("Genesis cannot confirm that this file came from {full_name}; it matches that repository's release record."));
+                    warnings.push(format!("Hacklet cannot confirm that this file came from {full_name}; it matches that repository's release record."));
                     Source::Github {
                         repository_id,
                         full_name,
@@ -1023,13 +1023,13 @@ impl Host {
         }
     }
 
-    /// A development build from `genesis-import/`. Refused on a release build. It installs over
+    /// A development build from `hacklet-import/`. Refused on a release build. It installs over
     /// a missing, legacy, development or bundled applet; over a GitHub or file source it asks first.
     pub fn import_dev(&mut self, path: &str, payload: &str) {
         let outcome = self.import_dev_outcome(payload);
         let receipt = match &outcome {
             Ok(Some((_, _, receipt))) => receipt.clone(),
-            Ok(None) => json!({ "ok": false, "error": "Genesis asks on the device before replacing this applet. Answer there, then run dev status." }),
+            Ok(None) => json!({ "ok": false, "error": "Hacklet asks on the device before replacing this applet. Answer there, then run dev status." }),
             Err(error) => json!({ "ok": false, "code": error.code, "error": error.message }),
         };
         let receipt_path = path.strip_suffix(".json").unwrap_or(path).to_owned() + ".receipt.json";
@@ -1081,7 +1081,7 @@ impl Host {
         let started = (|| {
             self.next_request += 1;
             let name = format!("dev-{}-{}.bundle.json", now_ms(), self.next_request);
-            let file = self.files_path(FETCH_DIRECTORY).ok_or("Genesis is not attached")?.join(name);
+            let file = self.files_path(FETCH_DIRECTORY).ok_or("Hacklet is not attached")?.join(name);
             self.flow_mut()?.files.push(file.clone());
             crate::applets::write_atomic(&file, payload.as_bytes())?;
             self.review_bundle(file, source, None, ReleaseNotes::default(), true, Vec::new())
@@ -1224,7 +1224,7 @@ impl Host {
         if targets.is_empty() {
             if manual {
                 let message = match applet_id {
-                    Some(_) => "This applet was not installed from GitHub, so Genesis cannot check it for updates.",
+                    Some(_) => "This applet was not installed from GitHub, so Hacklet cannot check it for updates.",
                     None => "No applets are installed from GitHub.",
                 };
                 self.out.push(ShellCommand::ShowInfo { applet_id: None, title: "Updates".into(), message: message.into() });
@@ -1309,9 +1309,9 @@ impl Host {
         }
     }
 
-    /// A newer release that does not run on this Genesis gives way to the next older one, and the
-    /// newest one that needs a newer Genesis is remembered for "Needs a newer Genesis". One built
-    /// for an older Genesis is only skipped: updating Genesis would not help.
+    /// A newer release that does not run on this Hacklet gives way to the next older one, and the
+    /// newest one that needs a newer Hacklet is remembered for "Needs a newer Hacklet". One built
+    /// for an older Hacklet is only skipped: updating Hacklet would not help.
     fn check_record(
         &mut self,
         applet_id: String,
@@ -1328,7 +1328,7 @@ impl Host {
         match candidate {
             Some(candidate) if candidate.compatible => self.offer(applet_id, Some(candidate), withdrawn, incompatible),
             Some(candidate) => {
-                let incompatible = incompatible.or(needs_newer_genesis(&candidate.record).then_some(candidate.record.version));
+                let incompatible = incompatible.or(needs_newer_hacklet(&candidate.record).then_some(candidate.record.version));
                 self.check_next_release(applet_id, older, withdrawn, incompatible)
             }
             None => self.check_next_release(applet_id, older, withdrawn, incompatible),
@@ -1367,14 +1367,14 @@ impl Host {
         match candidate.compatible {
             true => self.offer(applet_id, Some(candidate), false, None),
             false => {
-                let incompatible = needs_newer_genesis(&candidate.record).then_some(candidate.record.version);
+                let incompatible = needs_newer_hacklet(&candidate.record).then_some(candidate.record.version);
                 self.offer(applet_id, None, false, incompatible)
             }
         }
     }
 
     /// Records an update, or for a badge tap downloads it for review. Without a candidate, a
-    /// withdrawn release or a newer one that needs a newer Genesis is still recorded.
+    /// withdrawn release or a newer one that needs a newer Hacklet is still recorded.
     fn offer(&mut self, applet_id: String, candidate: Option<Candidate>, withdrawn: bool, incompatible: Option<String>) -> Result<(), String> {
         let Some(candidate) = candidate else {
             let update = AppletUpdate { withdrawn, incompatible, ..AppletUpdate::default() };
@@ -1417,7 +1417,7 @@ impl Host {
             let withdrawn = found.values().any(|u| u.as_ref().is_some_and(|u| u.withdrawn));
             let failed = flow_failed;
             let mut message = match (only.as_deref(), count) {
-                (Some(_), _) if !failed.is_empty() => format!("Genesis could not check this applet: {}", failed.values().next().map_or("", String::as_str)),
+                (Some(_), _) if !failed.is_empty() => format!("Hacklet could not check this applet: {}", failed.values().next().map_or("", String::as_str)),
                 (Some(_), _) => "This applet is up to date.".to_string(),
                 (None, 0) if !failed.is_empty() => "No updates were found.".to_string(),
                 (None, 0) => "All applets are up to date.".to_string(),
@@ -1428,7 +1428,7 @@ impl Host {
                 message.push_str(" The publisher withdrew an installed release.");
             }
             if found.values().any(|u| u.as_ref().is_some_and(|u| u.version.is_none() && u.incompatible.is_some())) {
-                message.push_str(" A newer version needs a newer Genesis.");
+                message.push_str(" A newer version needs a newer Hacklet.");
             }
             match (only.is_none(), failed.len()) {
                 (false, _) | (_, 0) => {}

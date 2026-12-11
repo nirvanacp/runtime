@@ -4,25 +4,26 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CONFIG = 'genesis.workspace.json';
-const DEFAULTS = { let: '../let', applets: '../applets' };
-// Folders the applet finder never enters: they hold dependencies, build output, kit copies,
-// servelets or kept history, never an applet of their own.
-const SKIP = new Set(['node_modules', 'dist', 'build', 'published', 'let', 'legacy', 'servelets', 'target']);
+const CONFIG = 'hacklet.workspace.json';
+const DEFAULTS = { hacklet: '../hacklet', applets: '../applets' };
+// Folders the applet finder never enters: they hold dependencies, build output, kit copies
+// (hacklet/, and let/ in applets not yet moved to the hacklet package), servelets or kept history,
+// never an applet of their own.
+const SKIP = new Set(['node_modules', 'dist', 'build', 'published', 'hacklet', 'let', 'legacy', 'servelets', 'target']);
 const DEPTH = 6;
 const help = `Usage: npm run workspace -- <command>   (or node tools/workspace.mjs <command>)
 
-  path [let|applets]
+  path [hacklet|applets]
           print a directory named in ${CONFIG} (default applets)
   applets print every applet the finder sees in the applets folder: id and directory
   repositories
-          print the runtime, Let and every git repository in the applets folder
-  check   fail unless Let and the applets folder are where ${CONFIG} says and no two
-          applets share an id
+          print the runtime, the framework and every git repository in the applets folder
+  check   fail unless the framework and the applets folder are where ${CONFIG} says and no
+          two applets share an id
   typecheck
-          build and typecheck the Let packages in the Let checkout
+          build and typecheck the hacklet package in the framework checkout
 
-The workspace is a folder that holds runtime/, let/ and applets/ side by side, each its own
+The workspace is a folder that holds runtime/, hacklet/ and applets/ side by side, each its own
 repository; the applets folder holds applet repositories at any depth.`;
 
 function requireValue(condition, message) {
@@ -34,8 +35,10 @@ function isDirectory(file) {
 }
 
 /**
- * The Let checkout and the applets folder from `genesis.workspace.json`. Each `directory` is
- * relative to the runtime root or absolute; the defaults are the runtime's siblings.
+ * The framework checkout and the applets folder from `hacklet.workspace.json`. Each `directory` is
+ * relative to the runtime root or absolute; the defaults are the runtime's siblings. The framework
+ * entry may also name `version`: the `hacklet` package version the app builds with, whose tag
+ * `hacklet-v<version>` the release workflow checks out.
  */
 export function readWorkspace() {
   const config = existsSync(path.join(root, CONFIG)) ? JSON.parse(readFileSync(path.join(root, CONFIG), 'utf8')) : {};
@@ -45,12 +48,14 @@ export function readWorkspace() {
     requireValue(typeof directory === 'string' && directory.trim(), `${CONFIG}: ${name}.directory must be a relative or absolute path`);
     directories[name] = path.resolve(root, directory);
   }
-  return { letDirectory: directories.let, appletsDirectory: directories.applets };
+  const version = config.hacklet?.version ?? null;
+  requireValue(version === null || typeof version === 'string' && /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version), `${CONFIG}: hacklet.version must be a version such as 0.0.1`);
+  return { hackletDirectory: directories.hacklet, hackletVersion: version, appletsDirectory: directories.applets };
 }
 
-/** Imports a module of the Let checkout, such as `packages/applet-tools/src/manifest.mjs`. */
-export async function importLet(file) {
-  return import(pathToFileURL(path.join(readWorkspace().letDirectory, file)).href);
+/** Imports a module of the framework checkout, such as `packages/hacklet/tools/applet/manifest.mjs`. */
+export async function importHacklet(file) {
+  return import(pathToFileURL(path.join(readWorkspace().hackletDirectory, file)).href);
 }
 
 /**
@@ -100,21 +105,21 @@ function appletRepositories(appletsDirectory) {
   return repositories;
 }
 
-/** The runtime, the Let checkout and every applet repository, each once. */
+/** The runtime, the framework checkout and every applet repository, each once. */
 export function repositories() {
-  const { letDirectory, appletsDirectory } = readWorkspace();
-  return [root, letDirectory, ...appletRepositories(appletsDirectory)].filter(directory => existsSync(path.join(directory, '.git')));
+  const { hackletDirectory, appletsDirectory } = readWorkspace();
+  return [root, hackletDirectory, ...appletRepositories(appletsDirectory)].filter(directory => existsSync(path.join(directory, '.git')));
 }
 
 /**
- * Fails with what to fix when Let or the applets folder is missing or two applets share an id.
- * With `requireApplets: false`, a missing applets folder is accepted: a release checkout has only
- * the runtime and Let, and its bundled applets come from their published releases.
+ * Fails with what to fix when the framework or the applets folder is missing or two applets share an
+ * id. With `requireApplets: false`, a missing applets folder is accepted: a release checkout has only
+ * the runtime and the framework, and its bundled applets come from their published releases.
  */
 export function checkLayout({ requireApplets = true } = {}) {
   const workspace = readWorkspace();
-  const { letDirectory, appletsDirectory } = workspace;
-  requireValue(existsSync(path.join(letDirectory, 'packages')), `Missing the Let framework in ${letDirectory}. Clone nirvanacp/let there, or set let.directory in ${CONFIG}.`);
+  const { hackletDirectory, appletsDirectory } = workspace;
+  requireValue(existsSync(path.join(hackletDirectory, 'packages/hacklet/package.json')), `Missing the Hacklet framework in ${hackletDirectory}. Clone nirvanacp/hacklet there, or set hacklet.directory in ${CONFIG}.`);
   requireValue(!requireApplets || existsSync(appletsDirectory), `Missing the applets folder ${appletsDirectory}. Create it and clone applet repositories into it, or set applets.directory in ${CONFIG}.`);
   return { ...workspace, applets: findApplets(appletsDirectory) };
 }
@@ -130,15 +135,15 @@ function packageRoot(base, appletsDirectory) {
 }
 
 /**
- * Makes the node_modules that serves the applet at `base` hold this workspace's Let framework, for
- * a debug build from applet source: Let's link-framework script reinstalls it when the copy there
- * is missing or came from other framework files, or from the registry.
+ * Makes the node_modules that serves the applet at `base` hold this workspace's `hacklet` package, for
+ * a debug build from applet source: the framework's link-framework script reinstalls it when the copy
+ * there is missing or came from other framework files, or from the registry.
  */
 export async function ensureFramework(base) {
   const { appletsDirectory } = readWorkspace();
   const directory = packageRoot(base, appletsDirectory);
   requireValue(directory, `${base} has no package.json between it and ${appletsDirectory}`);
-  (await importLet('scripts/link-framework.mjs')).ensureFramework(directory);
+  (await importHacklet('scripts/link-framework.mjs')).ensureFramework(directory);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -146,20 +151,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     if (command === 'path') {
       const name = process.argv[3] ?? 'applets';
-      requireValue(name === 'applets' || name === 'let', `Unknown directory ${name}; use let or applets`);
-      const { letDirectory, appletsDirectory } = readWorkspace();
-      console.log(name === 'let' ? letDirectory : appletsDirectory);
+      requireValue(name === 'applets' || name === 'hacklet', `Unknown directory ${name}; use hacklet or applets`);
+      const { hackletDirectory, appletsDirectory } = readWorkspace();
+      console.log(name === 'hacklet' ? hackletDirectory : appletsDirectory);
     }
     else if (command === 'applets') for (const [id, directory] of [...findApplets()].sort()) console.log(`${id}\t${directory}`);
     else if (command === 'repositories') for (const directory of repositories()) console.log(directory);
     else if (command === 'check') {
-      const { letDirectory, appletsDirectory, applets } = checkLayout();
-      console.log(`Workspace matches ${CONFIG}: Let in ${letDirectory}, ${applets.size} applets in ${appletsDirectory} (${[...applets.keys()].sort().join(', ') || 'none'}).`);
+      const { hackletDirectory, appletsDirectory, applets } = checkLayout();
+      console.log(`Workspace matches ${CONFIG}: the framework in ${hackletDirectory}, ${applets.size} applets in ${appletsDirectory} (${[...applets.keys()].sort().join(', ') || 'none'}).`);
     }
     else if (command === 'typecheck') {
-      const { letDirectory } = checkLayout({ requireApplets: false });
-      const result = spawnSync('npm', ['run', 'typecheck'], { cwd: letDirectory, stdio: 'inherit', shell: false });
-      requireValue(!result.error && result.status === 0, `npm run typecheck failed in ${letDirectory}`);
+      const { hackletDirectory } = checkLayout({ requireApplets: false });
+      const result = spawnSync('npm', ['run', 'typecheck'], { cwd: hackletDirectory, stdio: 'inherit', shell: false });
+      requireValue(!result.error && result.status === 0, `npm run typecheck failed in ${hackletDirectory}`);
     }
     else { console.log(help); if (command !== '--help') process.exitCode = 1; }
   } catch (error) {
