@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This folder is a Nirvana workspace. It is not a repository: each folder in it is its own repository, or holds repositories, with its own remote, history and instructions.
+This folder is a Hacklet workspace. It is not a repository: each folder in it is its own repository, or holds repositories, with its own remote, history and instructions.
 
 | Folder | Repository | What it is |
 | --- | --- | --- |

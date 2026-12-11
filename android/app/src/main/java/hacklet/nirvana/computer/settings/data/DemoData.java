@@ -389,7 +389,7 @@ public final class DemoData {
         info.manifestSchema = "6";
         info.bundleFormat = "2";
         info.documentProtocol = "1";
-        info.letSdk = "0.0.0";
+        info.sdkVersion = "0.0.0";
         info.serveletAbi = "1";
         info.limits.add(new String[] {"Contexts per applet", "3"});
         info.limits.add(new String[] {"Document size", "32 KB"});

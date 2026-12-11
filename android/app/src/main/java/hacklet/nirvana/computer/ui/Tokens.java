@@ -263,7 +263,7 @@ public final class Tokens {
     }
 
     /**
-     * The Nirvana mark: the website's dharma wheel in white on a rounded Cardinal tile, the same
+     * The Hacklet mark: the website's dharma wheel in white on a rounded Cardinal tile, the same
      * mark as the launcher icon. It reads on the dark chrome and on light surfaces alike.
      */
     public ImageView logo(int sizeDp) {

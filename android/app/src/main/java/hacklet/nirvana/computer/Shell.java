@@ -1857,7 +1857,7 @@ final class Shell implements Views.Listener, Ui.Actions {
 
     /**
      * Android 13+ asks the user first. When Android refuses for good, or notifications are off
-     * for all of Hacklet, Hacklet points to Android's notification settings.
+     * for the whole app, Hacklet points to Android's notification settings.
      */
     @Override public void setNotificationsOn(String appletId, boolean on, java.util.function.Consumer<Boolean> result) {
         Notifications notifications = HackletApp.runtime(activity).notifications;

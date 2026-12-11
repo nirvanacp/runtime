@@ -247,7 +247,7 @@ public final class Models {
         public boolean developerBuild, debuggable;
         // Preview fields
         public boolean extrasPreview = true;
-        public String manifestSchema, bundleFormat, documentProtocol, letSdk, serveletAbi;
+        public String manifestSchema, bundleFormat, documentProtocol, sdkVersion, serveletAbi;
         public List<String[]> limits = new ArrayList<>();
         public int serveletInstances, serveletInstancesMax = 3, queuedRequests, queueMax = 64;
     }

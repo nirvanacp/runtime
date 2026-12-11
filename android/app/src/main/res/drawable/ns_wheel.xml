@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Nirvana wheel from the website (public/logos/nc-wheel.svg): eight spokes, stroke 2.6. Tinted at runtime. -->
+<!-- The eight-spoke wheel from the website (public/logos/nc-wheel.svg): eight spokes, stroke 2.6. Tinted at runtime. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="58dp"
     android:height="58dp"

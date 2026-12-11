@@ -1120,9 +1120,10 @@ pub struct ReleaseCapabilities {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseToolchain {
-    /// Only in records made before the tools were published to npm.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub genesis_commit: Option<String>,
+    /// Only in records made before the tools were published to npm, under the key the app had
+    /// before it was renamed. Published records cannot change, so it is read and never written.
+    #[serde(rename = "genesisCommit", default, skip_serializing)]
+    pub legacy_commit: Option<String>,
     pub node: String,
     pub tools: String,
     pub sdk: String,

@@ -555,7 +555,7 @@ public final class LogScreens {
                     .subtitle(Copy.COMING_LATER).enabled(false, "Hacklet can't do this yet").build());
                 buttons.addView(report, Kit.margins(ctx.context, Brand.CARD_MARGIN, 0, 0));
             }
-            String footer = "Hacklet " + info.versionName + (ctx.previews.on() ? " · Hacklet SDK " + info.letSdk + " · manifest schema " + info.manifestSchema : "");
+            String footer = "Hacklet " + info.versionName + (ctx.previews.on() ? " · Hacklet SDK " + info.sdkVersion + " · manifest schema " + info.manifestSchema : "");
             buttons.addView(Kit.footer(ctx.context, footer));
         });
         return page.root;

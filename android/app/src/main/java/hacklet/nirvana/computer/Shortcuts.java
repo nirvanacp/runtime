@@ -70,7 +70,7 @@ final class Shortcuts {
             .setIcon(AppletIcons.shortcutIcon(label, accent, icon))
             // The launcher badges a shortcut with the icon of its activity. Without this it picks
             // any launcher activity of the app, which can be an applet's drawer alias (another
-            // applet's icon); MainActivity carries the Nirvana icon.
+            // applet's icon); MainActivity carries the Hacklet mark.
             .setActivity(new ComponentName(context, MainActivity.class))
             .setIntent(intent);
     }

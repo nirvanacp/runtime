@@ -113,7 +113,7 @@ public final class YouScreens {
         about.add(Kit.nav(ctx.context, R.drawable.ns_info, Brand.TILE_ABOUT, "About Hacklet", null, () -> ctx.push(Route.Name.About)));
         about.add(Kit.nav(ctx.context, R.drawable.ns_chat, Brand.TILE_ASSISTANT, "Send feedback", null, () -> sendFeedback(ctx)));
 
-        page.add(Kit.footerMeta(ctx.context, "Hacklet · Hacklet " + (info.versionName == null ? "" : info.versionName)));
+        page.add(Kit.footerMeta(ctx.context, info.versionName == null ? "Hacklet" : "Hacklet " + info.versionName));
         page.add(Kit.footerMeta(ctx.context, Kit.mono(ctx.context, info.packageName)));
         page.column.addView(Kit.space(ctx.context, 24));
         return page.root;
@@ -308,7 +308,7 @@ public final class YouScreens {
         RuntimeInfo info = ctx.data.runtimeInfo();
         Kit.Page page = new Kit.Page(ctx.context, null);
         page.add(Kit.backTitle(ctx.context, ctx.backLabel(), ctx::back, "Runtime",
-            "Hacklet is the engine that runs your applets; Hacklet manages them."));
+            "The engine that runs your applets."));
         boolean healthy = ctx.data.healthy();
         page.card().add(new Kit.Row(ctx.context).tile(R.drawable.ns_wheel, Brand.ACCENT)
             .title("Hacklet " + (info.versionName == null ? "" : info.versionName)).subtitle(info.packageName).subtitleMono()
@@ -364,7 +364,7 @@ public final class YouScreens {
             compat.add(Kit.keyValueCompact(ctx.context, "Manifest schema", info.manifestSchema, false));
             compat.add(Kit.keyValueCompact(ctx.context, "Bundle format", info.bundleFormat, false));
             compat.add(Kit.keyValueCompact(ctx.context, "Document protocol", info.documentProtocol, false));
-            compat.add(Kit.keyValueCompact(ctx.context, "Hacklet SDK", info.letSdk, true));
+            compat.add(Kit.keyValueCompact(ctx.context, "Hacklet SDK", info.sdkVersion, true));
             compat.add(Kit.keyValueCompact(ctx.context, "Servelet ABI", info.serveletAbi, false));
             page.add(Kit.sectionPreview(ctx.context, "Limits"));
             Kit.Card limits = page.card();

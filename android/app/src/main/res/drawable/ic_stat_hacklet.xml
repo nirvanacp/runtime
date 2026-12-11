@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The status bar icon of applet notifications: the Nirvana dharma wheel from the website
+<!-- The status bar icon of applet notifications: the Hacklet mark, the dharma wheel from the website
      (public/logos/dharmachakra-mini-transparent-white.svg). Android draws it in one color. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"

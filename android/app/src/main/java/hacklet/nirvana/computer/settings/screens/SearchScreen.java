@@ -50,7 +50,7 @@ public final class SearchScreen {
         new Entry("Permissions", "You", "permissions camera microphone location notifications privacy", R.drawable.ns_shield, Brand.TILE_SITES, Nav.Tab.YOU, Route.Name.Permissions),
         new Entry("Home screen & drawer", "You", "home screen launcher drawer shortcut icon", R.drawable.ns_home_screen, Brand.TILE_APPLETS, Nav.Tab.YOU, Route.Name.HomeDrawer),
         new Entry("Developer options", "You", "developer options previews advanced debug", R.drawable.ns_code, Brand.TILE_DEVELOPER, Nav.Tab.YOU, Route.Name.DeveloperOptions),
-        new Entry("About", "You", "about version licenses hacklet nirvana", R.drawable.ns_info, Brand.TILE_ABOUT, Nav.Tab.YOU, Route.Name.About),
+        new Entry("About", "You", "about version licenses hacklet", R.drawable.ns_info, Brand.TILE_ABOUT, Nav.Tab.YOU, Route.Name.About),
     };
 
     /** A page of every installed applet, found as "Hacker News › Storage". */

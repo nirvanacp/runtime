@@ -343,7 +343,7 @@ public final class AppletPage {
     private static void runtimeControls(Screen ctx, Kit.Page page) {
         page.add(Kit.section(ctx.context, "Controls"));
         Kit.Card controls = page.card();
-        String reason = "Hacklet can't do this from Hacklet yet";
+        String reason = "Hacklet can't do this yet";
         controls.add(new Kit.Row(ctx.context).icon(R.drawable.ns_refresh, Brand.MUTED).title("Reload").subtitle(reason).enabled(false, reason).build());
         controls.add(new Kit.Row(ctx.context).icon(R.drawable.ns_play, Brand.MUTED).title("Restart").subtitle(reason).enabled(false, reason).build());
         controls.add(new Kit.Row(ctx.context).icon(R.drawable.ns_stop, Brand.MUTED).title("Stop").subtitle(reason).enabled(false, reason).build());

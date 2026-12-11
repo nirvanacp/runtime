@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The launcher icon foreground and monochrome layer: the Nirvana dharma wheel from the website
+<!-- The launcher icon foreground and monochrome layer: the Hacklet mark, the dharma wheel from the website
      (public/logos/dharmachakra-mini-transparent-white.svg), 60 dp across, inside the 66 dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
