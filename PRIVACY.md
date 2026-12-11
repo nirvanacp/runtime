@@ -8,7 +8,7 @@ This policy explains what the Hacklet Android app ("Hacklet", "the app") does wi
 
 ## In short
 
-- Hacklet has no Hacklet account, no Hacklet server, no analytics and no ads. We do not receive your data.
+- Hacklet has no accounts, no server of its own, no analytics and no ads. We do not receive your data.
 - Hacklet runs applets: screens built over websites you use. When you use a website through an applet, your browsing goes to that website, just as it would in a browser.
 - Everything Hacklet stores stays on your phone. Backups to Google are turned off.
 

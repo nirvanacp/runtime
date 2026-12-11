@@ -4,7 +4,7 @@
 #   sh tools/git-hooks/install.sh
 #
 # reference-transaction and pre-push, with the branch name rule they share, go into the runtime,
-# the Hacklet checkout and every git repository in the applets folder, as hacklet.workspace.json names
+# the framework checkout and every git repository in the applets folder, as hacklet.workspace.json names
 # them (node tools/workspace.mjs repositories). Worktrees share their repository's hooks, so they
 # need no install of their own. Existing hooks of the same name are replaced.
 
