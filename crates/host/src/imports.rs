@@ -2,7 +2,7 @@
 //! The host's only package validation.
 use crate::compat;
 use hacklet_contracts::{
-    Bundle, Compatibility, Direction, Encoding, ErrorBody, ErrorCode, IMPORT_MAX_BYTES, ImportEnvelope, MAX_CONTEXTS,
+    Bundle, Compatibility, Direction, Encoding, ErrorBody, ErrorCode, IMPORT_MAX_BYTES, ImportEnvelope,
     Mismatch, RELEASE_FORMAT, ReleaseRecord,
 };
 use std::collections::{HashMap, HashSet};
@@ -102,8 +102,8 @@ pub(crate) fn parse_bundle(envelope: &ImportEnvelope) -> Result<Bundle, ErrorBod
     let value = serde_json::to_value(&envelope.bundle).map_err(|e| invalid(e.to_string()))?;
     let bundle: Bundle = serde_json::from_value(value).map_err(|e| invalid(format!("Invalid bundle: {e}")))?;
     let contexts = &bundle.manifest.contexts;
-    if contexts.is_empty() || contexts.len() > MAX_CONTEXTS {
-        return Err(invalid(format!("manifest.contexts must have 1 to {MAX_CONTEXTS} entries")));
+    if contexts.is_empty() {
+        return Err(invalid("manifest.contexts must have at least one entry".into()));
     }
     let mut ids = HashSet::new();
     if let Some(context) = contexts.iter().find(|c| !is_id(&c.id) || !ids.insert(c.id.as_str())) {

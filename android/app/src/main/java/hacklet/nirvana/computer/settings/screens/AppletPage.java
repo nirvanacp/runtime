@@ -297,14 +297,13 @@ public final class AppletPage {
         state.add(new Kit.Row(ctx.context).dot(runtime.running ? Brand.DOT_GREEN : Brand.DOT_GRAY, runtime.state)
             .title(runtime.state).subtitle(runtime.detail).value(runtime.memoryBytes >= 0 ? Copy.size(runtime.memoryBytes) : null).build());
         if (!runtime.contexts.isEmpty()) {
-            page.add(Kit.sectionPreview(ctx.context, "Contexts · " + runtime.contexts.size() + " of " + runtime.contextsMax));
+            int started = runtime.contexts.size();
+            String count = runtime.contextsDeclared > started ? started + " of " + runtime.contextsDeclared + " started" : String.valueOf(started);
+            page.add(Kit.sectionPreview(ctx.context, "Contexts · " + count));
             Kit.Card contexts = page.card();
             for (ContextSlot slot : runtime.contexts) {
                 contexts.add(new Kit.Row(ctx.context).dot(slot.ready ? Brand.DOT_GREEN : Brand.DOT_AMBER, slot.ready ? "Ready" : "Loading")
                     .title(slot.name).subtitle(slot.url + "\n" + slot.document).subtitleLines(2).build());
-            }
-            for (int i = runtime.contexts.size(); i < runtime.contextsMax; i++) {
-                contexts.add(new Kit.Row(ctx.context).icon(R.drawable.ns_plus, Brand.FAINT).title("Free slot").titleColor(Brand.MUTED).build());
             }
         }
         page.add(Kit.sectionPreview(ctx.context, "Activity"));
@@ -326,8 +325,6 @@ public final class AppletPage {
         }
         page.add(Kit.sectionPreview(ctx.context, "Limits"));
         Kit.Card limits = page.card();
-        limits.padded(Visuals.meter(ctx.context, "Contexts", runtime.contexts.size() + " / " + runtime.contextsMax,
-            runtime.contextsMax == 0 ? 0 : (float) runtime.contexts.size() / runtime.contextsMax, Brand.ACCENT, null));
         limits.padded(Visuals.meter(ctx.context, "Pending requests", runtime.pendingRequests + " / " + runtime.pendingMax,
             runtime.pendingMax == 0 ? 0 : (float) runtime.pendingRequests / runtime.pendingMax, Brand.ACCENT, null));
         if (runtime.largestDocument > 0) {
