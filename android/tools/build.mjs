@@ -2,10 +2,11 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { checkLayout, ensureFramework, importLet, root } from "../../tools/workspace.mjs";
+import { checkLayout, ensureFramework, importHacklet, root } from "../../tools/workspace.mjs";
 
-// The Hacklet checkout that hacklet.workspace.json names; it brings the framework and its build tools.
-const { letDirectory } = checkLayout({ requireApplets: false });
+// The framework checkout that hacklet.workspace.json names; its hacklet package brings the contracts,
+// the SDK and the applet build tools.
+const { hackletDirectory } = checkLayout({ requireApplets: false });
 
 // Subprocesses use argument arrays; a build never installs dependencies.
 function run(executable, args, env = {}, capture = false) {
@@ -47,14 +48,13 @@ async function requireFile(filename, message) {
   try { await access(filename); } catch { throw new Error(message); }
 }
 
-// Builds Hacklet's framework packages in dependency order: @nirvanacp/let, then the SDK that applets bundle.
+// Builds the framework's hacklet package: the contracts, then the SDK that applets bundle.
 async function check() {
   if (process.versions.node !== "24.15.0") throw new Error("Use Node 24.15.0: nvm install && nvm use, or set hacklet.node in android/local.properties");
-  const tsc = path.join(letDirectory, "node_modules/typescript/lib/tsc.js");
-  await requireFile(tsc, `Missing Hacklet's npm dependencies. Run npm ci in ${letDirectory}.`);
-  run(process.execPath, [tsc, "-p", path.join(letDirectory, "packages/let/tsconfig.json")]);
-  run(process.execPath, [path.join(letDirectory, "packages/sdk/build.mjs")]);
-  run(process.execPath, [tsc, "-p", path.join(letDirectory, "packages/sdk/tsconfig.json")]);
+  for (const dependency of ["typescript", "esbuild"]) {
+    await requireFile(path.join(hackletDirectory, "node_modules", dependency, "package.json"), `Missing the framework's npm dependencies. Run npm ci in ${hackletDirectory}.`);
+  }
+  run(process.execPath, [path.join(hackletDirectory, "packages/hacklet/build.mjs")]);
 }
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -101,7 +101,7 @@ async function downloadRelease({ id, release }) {
 
 // Fails unless the bundle and record bytes are the pinned release of this applet.
 async function checkRelease(id, release, bundleBytes, recordBytes) {
-  const { validateReleaseRecord } = await importLet("packages/let/dist/index.js");
+  const { validateReleaseRecord } = await importHacklet("packages/hacklet/dist/contracts/index.js");
   const failure = `${id} release ${release.tag} from ${release.repository}`;
   const actual = sha256(bundleBytes);
   if (actual !== release.sha256) throw new Error(`${failure}: the bundle's SHA-256 is ${actual}, but hacklet.packages.json pins ${release.sha256}`);
@@ -133,10 +133,10 @@ async function resolveApplet({ id, drawer, release, base, manifest }) {
     return { manifest: downloaded.bundle.bundle.manifest, drawer, bundleFile: downloaded.bundleFile, recordFile: downloaded.recordFile, icon: bundleIcon(downloaded.bundle) };
   }
   // The applet repository's node_modules holds the SDK and React, which a source build takes from
-  // the workspace's Hacklet checkout, reinstalled when the framework files changed.
+  // the workspace's framework checkout, reinstalled when the framework files changed.
   await ensureFramework(base);
-  const { buildApplet } = await importLet("packages/applet-tools/src/build.mjs");
-  const { containedFile } = await importLet("packages/applet-tools/src/manifest.mjs");
+  const { buildApplet } = await importHacklet("packages/hacklet/tools/applet/build.mjs");
+  const { containedFile } = await importHacklet("packages/hacklet/tools/applet/manifest.mjs");
   const built = await buildApplet(base, path.join(intermediates, "bundles", manifest.id), { debug: variant === "debug" });
   console.log(`${manifest.id}: built from source`);
   const icon = manifest.shell?.icon ? await readFile(await containedFile(base, manifest.shell.icon)) : null;
@@ -146,7 +146,7 @@ async function resolveApplet({ id, drawer, release, base, manifest }) {
 // Each selected applet becomes assets/bundles/applet-<id>.bundle.json, which the shell stages on
 // the first launch after an install or update. A published release also brings its record.
 async function assets() {
-  // Hacklet's applet tools import @nirvanacp/let, which check() has just built.
+  // The applet tools import the hacklet package's built contracts, which check() has just built.
   const { readPackages, requireSource } = await import("../../tools/check-packages.mjs");
   const output = path.join(generated, "assets");
   await rm(output, { recursive: true, force: true });

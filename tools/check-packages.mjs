@@ -1,23 +1,21 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkLayout, findApplets, importLet, readWorkspace, root } from './workspace.mjs';
+import { checkLayout, findApplets, importHacklet, readWorkspace, root } from './workspace.mjs';
 
-// The applet tools of the Hacklet checkout that hacklet.workspace.json names.
-const { readApplet, requireValue } = await importLet('packages/applet-tools/src/manifest.mjs');
-const { appletCompat, formatMismatches } = await importLet('packages/applet-tools/src/compat.mjs');
-// The packages that carry FRAMEWORK_VERSION. @nirvanacp/let has its own version.
-const PACKAGES = ['packages/sdk', 'packages/applet-tools', 'packages/servelet-tools'];
+// The applet tools of the hacklet package in the framework checkout that hacklet.workspace.json names.
+const { readApplet, requireValue } = await importHacklet('packages/hacklet/tools/applet/manifest.mjs');
+const { appletCompat, formatMismatches } = await importHacklet('packages/hacklet/tools/applet/compat.mjs');
+const COMPAT_SOURCE = 'packages/hacklet/src/contracts/compat.ts';
 
-/** `COMPAT` and `FRAMEWORK_VERSION` as written in Hacklet's `packages/let/src/compat.ts`. */
+/** `COMPAT` as written in the framework's `packages/hacklet/src/contracts/compat.ts`. */
 async function typescriptTable() {
-  const source = await readFile(path.join(readWorkspace().letDirectory, 'packages/let/src/compat.ts'), 'utf8');
+  const source = await readFile(path.join(readWorkspace().hackletDirectory, COMPAT_SOURCE), 'utf8');
   const body = source.match(/export const COMPAT = \{([^}]*)\}/)?.[1];
-  const framework = source.match(/export const FRAMEWORK_VERSION = "([^"]+)"/)?.[1];
-  requireValue(body && framework, 'Hacklet\'s packages/let/src/compat.ts must define COMPAT and FRAMEWORK_VERSION');
+  requireValue(body, `The framework's ${COMPAT_SOURCE} must define COMPAT`);
   const table = {};
   for (const [, name, value] of body.matchAll(/^\s*([A-Za-z]+):\s*(\d+),/gm)) table[name] = Number(value);
-  return { table, framework };
+  return table;
 }
 
 /** The constants of `pub mod compat` in `crates/contracts/src/lib.rs`, keyed in camelCase. */
@@ -32,35 +30,22 @@ async function rustTable() {
   return table;
 }
 
-/** Fails unless the TypeScript and Rust tables hold the same eight versions. Returns the TypeScript table. */
+/** Fails unless the TypeScript and Rust tables hold the same nine versions. Returns the TypeScript table. */
 export async function checkCompatMirror() {
-  const { table, framework } = await typescriptTable();
+  const table = await typescriptTable();
   const rust = await rustTable();
   const names = [...new Set([...Object.keys(table), ...Object.keys(rust)])].sort();
   const differences = names.filter(name => table[name] !== rust[name])
     .map(name => `  ${name}: compat.ts ${table[name] ?? 'missing'}, contracts ${rust[name] ?? 'missing'}`);
   requireValue(differences.length === 0, `The compat tables differ:\n${differences.join('\n')}`);
   requireValue(names.length === 9, `Expected 9 compat versions, found ${names.length}: ${names.join(', ')}`);
-  return { table, framework };
+  return table;
 }
 
-/**
- * Fails unless the framework packages carry FRAMEWORK_VERSION and point at each other with it, and
- * at `@nirvanacp/let` with its own exact version.
- */
-export async function checkFrameworkVersions(framework) {
-  const problems = [];
-  const readPackage = async directory => JSON.parse(await readFile(path.join(readWorkspace().letDirectory, directory, 'package.json'), 'utf8'));
-  const shared = (await readPackage('packages/let')).version;
-  for (const directory of PACKAGES) {
-    const json = await readPackage(directory);
-    if (json.version !== framework) problems.push(`  ${json.name} version ${json.version}, expected ${framework}`);
-    for (const [name, range] of Object.entries({ ...json.dependencies, ...json.devDependencies, ...json.peerDependencies })) {
-      const expected = name === '@nirvanacp/let' ? shared : framework;
-      if (name.startsWith('@nirvanacp/') && range !== expected) problems.push(`  ${json.name} depends on ${name} ${range}, expected ${expected}`);
-    }
-  }
-  requireValue(problems.length === 0, `Framework package versions differ from FRAMEWORK_VERSION:\n${problems.join('\n')}`);
+/** The version of the hacklet package in the framework checkout. */
+async function frameworkVersion() {
+  const file = path.join(readWorkspace().hackletDirectory, 'packages/hacklet/package.json');
+  return JSON.parse(await readFile(file, 'utf8')).version;
 }
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -114,7 +99,7 @@ export function requireSource({ id, release, base }) {
  * source nor release is returned too, so the build can say what its variant needs.
  */
 export async function readPackages() {
-  const { table } = await typescriptTable();
+  const table = await typescriptTable();
   const packages = [], ids = new Set();
   for (const entry of await readSelection(table.packagesIndex)) {
     if (!entry.base) { packages.push(entry); continue; }
@@ -125,15 +110,15 @@ export async function readPackages() {
 }
 
 /**
- * The workspace checks: the workspace layout, the compat mirror, the framework versions, and the selected applets.
+ * The workspace checks: the workspace layout, the compat mirror and the selected applets.
  * A selected applet built for other versions is reported, not failed: `hacklet applet check`
  * and the APK build refuse it. Without an applets directory, as in the release workflow, every
  * selected applet must name its published release, which is checked from that `release` entry.
  */
 async function checkWorkspace() {
   checkLayout({ requireApplets: false });
-  const { table, framework } = await checkCompatMirror();
-  await checkFrameworkVersions(framework);
+  const table = await checkCompatMirror();
+  const framework = await frameworkVersion();
   const passed = [], incompatible = [], ids = new Set();
   for (const entry of await readSelection(table.packagesIndex)) {
     requireSource(entry);
@@ -150,8 +135,10 @@ async function checkWorkspace() {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const { framework, passed, incompatible } = await checkWorkspace();
+    const { hackletVersion } = readWorkspace();
+    if (hackletVersion && hackletVersion !== framework) console.warn(`warning: hacklet.workspace.json names hacklet ${hackletVersion}, which release builds check out; the framework checkout has ${framework}.`);
     for (const applet of incompatible) console.warn(`warning: selected applet needs an update and cannot be built: ${applet}`);
-    console.log(`Package checks passed: compat tables agree, framework packages at ${framework}, selected applets ready: ${passed.join(', ') || 'none'}. Device qualification is recorded separately.`);
+    console.log(`Package checks passed: compat tables agree, hacklet ${framework} in the framework checkout, selected applets ready: ${passed.join(', ') || 'none'}. Device qualification is recorded separately.`);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

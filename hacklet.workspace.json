@@ -1,6 +1,7 @@
 {
   "let": {
-    "directory": "../let"
+    "directory": "../let",
+    "version": "0.0.1"
   },
   "applets": {
     "directory": "../applets"

@@ -6,9 +6,10 @@
 # A manual run from another branch is a dry run: it signs with a key generated in the job and
 # uploads the files as a workflow artifact only.
 #
-# The job builds a workspace like a developer's: this repository in runtime/ and the Hacklet
-# framework beside it in let/, where hacklet.workspace.json looks by default. Release builds bundle
-# the published applet releases hacklet.packages.json pins, so no applets folder is needed.
+# The job builds a workspace like a developer's: this repository in runtime/ and the framework
+# beside it in let/, where hacklet.workspace.json looks by default, at the hacklet version that file
+# names. Release builds bundle the published applet releases hacklet.packages.json pins, so no
+# applets folder is needed.
 name: App release
 
 on:
@@ -86,27 +87,31 @@ jobs:
         with:
           path: runtime
           persist-credentials: false
-      # The runtime records no Hacklet commit: its package.json version is the Hacklet repository version
-      # it builds with, and names the Hacklet tag. check:packages below fails unless Hacklet's packages agree.
+      # The runtime records no framework commit: hacklet.workspace.json names the hacklet package
+      # version the app builds with, and the framework is checked out at its tag hacklet-v<version>.
       - name: Read the framework version
         id: framework
         run: |
-          version="$(node -p 'require("./package.json").version')"
-          echo "Hacklet framework v$version"
+          version="$(node -p 'require("./hacklet.workspace.json").let?.version ?? ""')"
+          if [ -z "$version" ]; then
+            echo "::error::hacklet.workspace.json names no let.version."
+            exit 1
+          fi
+          echo "hacklet $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: nirvanacp/let
-          ref: v${{ steps.framework.outputs.version }}
+          ref: hacklet-v${{ steps.framework.outputs.version }}
           path: let
           persist-credentials: false
-      - name: Check the Hacklet version
+      - name: Check the framework version
         env:
           VERSION: ${{ steps.framework.outputs.version }}
         run: |
-          let="$(node -p 'require("../let/package.json").version')"
-          if [ "$let" != "$VERSION" ]; then
-            echo "::error::Hacklet v$VERSION has repository version $let; the runtime's package.json names $VERSION."
+          package="$(node -p 'require("../let/packages/hacklet/package.json").version')"
+          if [ "$package" != "$VERSION" ]; then
+            echo "::error::The tag hacklet-v$VERSION holds hacklet $package; hacklet.workspace.json names $VERSION."
             exit 1
           fi
       - name: Read the app version

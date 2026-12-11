@@ -5,14 +5,14 @@ plugins {
 }
 
 val workspaceRoot = rootProject.layout.projectDirectory.dir("..").asFile
-// The Hacklet checkout and the applets folder named in hacklet.workspace.json, each relative to the
+// The framework checkout and the applets folder named in hacklet.workspace.json, each relative to the
 // runtime root or absolute; by default the runtime's siblings ../let and ../applets.
 val workspaceConfig = workspaceRoot.resolve("hacklet.workspace.json").let { file ->
     if (file.exists()) groovy.json.JsonSlurper().parse(file) as Map<*, *> else emptyMap<Any, Any>()
 }
 fun workspaceDirectory(name: String, default: String): File =
     workspaceRoot.resolve(((workspaceConfig[name] as Map<*, *>?)?.get("directory") as String?) ?: default)
-val letDirectory = workspaceDirectory("let", "../let")
+val hackletDirectory = workspaceDirectory("let", "../let")
 val appletsDirectory = workspaceDirectory("applets", "../applets")
 val localSettings = Properties().apply {
     val file = rootProject.file("local.properties")
@@ -134,7 +134,7 @@ androidComponents {
                     ".nvmrc", "tools/**", "android/tools/**", "crates/**", "hacklet.workspace.json", "hacklet.packages.json", "android/native/**")
                 exclude("**/node_modules/**", "**/target/**")
             })
-            inputs.files(fileTree(letDirectory) {
+            inputs.files(fileTree(hackletDirectory) {
                 include("packages/**", "package.json", "package-lock.json", "tsconfig.base.json")
                 exclude("**/node_modules/**", "**/dist/**")
             })
