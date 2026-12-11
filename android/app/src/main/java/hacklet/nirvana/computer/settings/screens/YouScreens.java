@@ -752,9 +752,8 @@ public final class YouScreens {
         RuntimeInfo info = ctx.data.runtimeInfo();
         String version = info.versionName == null ? "" : info.versionName;
         page.add(Kit.hero(ctx.context, Visuals.sectionTile(ctx.context, R.drawable.ns_wheel, Brand.ACCENT, 72), 72, "Hacklet",
-            "Version " + version + " (Hacklet) · " + buildType(info), null));
-        TextView intro = Brand.text(ctx.context, "Hacklet runs applets: native-feeling screens over the websites you already use, in your own sessions. "
-            + "Hacklet manages them.", Brand.Style.BODY, Brand.MUTED);
+            "Version " + version + " · " + buildType(info), null));
+        TextView intro = Brand.text(ctx.context, "Hacklet runs applets: native-feeling screens over the websites you already use, in your own sessions.", Brand.Style.BODY, Brand.MUTED);
         intro.setGravity(Gravity.CENTER);
         page.inset(intro, 4);
 

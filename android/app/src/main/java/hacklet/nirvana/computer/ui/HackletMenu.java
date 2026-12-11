@@ -94,15 +94,15 @@ public final class HackletMenu {
         });
     }
 
-    /** The floating Hacklet button: a dark circle with a white G in a 48 dp target. */
+    /** The floating Hacklet button: a dark circle with the white Hacklet mark in a 48 dp target. */
     public static View button(Tokens t, Runnable click) {
-        TextView mark = new TextView(t.context());
-        mark.setText("G");
-        mark.setGravity(Gravity.CENTER);
-        mark.setTextColor(Color.WHITE);
-        mark.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
-        mark.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        mark.setIncludeFontPadding(false);
+        android.widget.ImageView mark = new android.widget.ImageView(t.context());
+        mark.setImageResource(R.drawable.ic_hacklet_mark);
+        mark.setImageTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        mark.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        int inset = t.dp(7);
+        mark.setPadding(inset, inset, inset, inset);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
         circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         circle.setColor(t.chrome);
