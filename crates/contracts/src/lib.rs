@@ -1,18 +1,18 @@
 //! Types shared by the Android shell, the Rust host and applet documents.
 //!
-//! JSON names are camelCase so they match `@nirvanacp/let` and `@nirvanacp/sdk`.
+//! JSON names are camelCase so they match the `hacklet` package (`hacklet/contracts` and `hacklet/sdk`).
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 // ---------------------------------------------------------------------------------------------
 // Versions
 
-/// The version of every serialized boundary, the same values as `COMPAT` in `@nirvanacp/let`.
+/// The version of every serialized boundary, the same values as `COMPAT` in `hacklet/contracts`.
 /// Only the developer changes them; `tools/check-packages.mjs` compares the two tables.
 pub mod compat {
     pub const MANIFEST_SCHEMA: u32 = 6;
     pub const BUNDLE_FORMAT: u32 = 3;
-    pub const PROTOCOL: u32 = 2;
+    pub const PROTOCOL: u32 = 3;
     pub const ADAPTER_API: u32 = 1;
     pub const SESSION_STATE: u32 = 1;
     pub const IMPORT_ENVELOPE: u32 = 1;
@@ -60,7 +60,7 @@ pub const IMPORT_MAX_BYTES: usize = 64 * 1024 * 1024;
 /// `.invalid` never resolves (RFC 6761), so only the shell can answer for it, and one label under
 /// the top-level name leaves no parent domain that two applets could share a cookie on.
 pub fn foreground_origin(applet_id: &str) -> String {
-    format!("https://genesis-{applet_id}.invalid")
+    format!("https://hacklet-{applet_id}.invalid")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -147,7 +147,7 @@ pub enum ShellEvent {
         #[serde(default)]
         device: DeviceInfo,
     },
-    /// The manager window (the Genesis list) was created. It has none of an earlier flow's screens.
+    /// The manager window (the Hacklet list) was created. It has none of an earlier flow's screens.
     ManagerAttached,
     /// A window resumed. `applet_id` names an applet window; None is the manager. An applet
     /// starts only when its own window resumes.
@@ -177,7 +177,7 @@ pub enum ShellEvent {
     /// An applet window was destroyed. `finished` is true when the user closed it, such as by
     /// swiping its Recents card away; the host then forgets where the applet was.
     AppletWindowClosed { applet_id: String, finished: bool },
-    /// A website link shared to Genesis or typed in "Open a link". `applet_id` is set when the
+    /// A website link shared to Hacklet or typed in "Open a link". `applet_id` is set when the
     /// user picked an applet from `ChooseApplet`. `external` is true for a link another app
     /// shared. The link opens in the applet's own window.
     OpenUrl {
@@ -188,7 +188,7 @@ pub enum ShellEvent {
     },
     /// Shows the manager's list.
     Home,
-    /// A Genesis menu choice in an applet window.
+    /// A Hacklet menu choice in an applet window.
     Menu {
         #[serde(default)]
         applet_id: Option<String>,
@@ -196,7 +196,7 @@ pub enum ShellEvent {
     },
     /// `onPageStarted`: a new document committed in a view, with its post-redirect URL.
     DocumentStarted { view: ViewRef, url: String },
-    /// A string a document posted on `__genesisBridge`, forwarded unparsed.
+    /// A string a document posted on `__hackletBridge`, forwarded unparsed.
     DocumentMessage { view: ViewRef, payload: String },
     /// `doUpdateVisitedHistory`, with the back-forward list's current item, index and size.
     /// `can_go_back` is `index > 0` and `can_go_forward` is `index < size - 1`.
@@ -434,7 +434,7 @@ pub const SHARE_TEXT_MAX: usize = 4_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MenuAction {
-    /// "Open Genesis": brings the manager forward and leaves the applet as it is.
+    /// "Open Hacklet": brings the manager forward and leaves the applet as it is.
     Home,
     Reload,
     ViewWebsite,
@@ -444,7 +444,7 @@ pub enum MenuAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ImportKind {
-    /// A development import from `genesis-applet dev install`.
+    /// A development import from `hacklet applet dev install`.
     Bundle,
     /// An applet bundled into the APK, staged by the shell.
     Bundled,
@@ -471,7 +471,7 @@ pub enum LinkHint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StatusKind {
-    /// The applet was built for another Genesis; it is listed and cannot be launched.
+    /// The applet was built for another Hacklet; it is listed and cannot be launched.
     Incompatible,
     /// The shared renderer stopped; the applet was retired.
     RendererLost,
@@ -595,7 +595,7 @@ pub enum ShellCommand {
     StartAppletWindow { applet_id: String, url: Option<String> },
     /// Closes the applet's window and removes its Recents card.
     CloseAppletWindow { applet_id: String },
-    /// Brings the manager window (the Genesis list) forward.
+    /// Brings the manager window (the Hacklet list) forward.
     OpenManager,
     /// The shell drops what it can rebuild: decoded applet icons, each engine's in-memory page caches.
     TrimCaches,
@@ -772,7 +772,7 @@ pub enum SourceKind {
 /// An update found for a GitHub-sourced applet. `withdrawn` is set when the installed release no
 /// longer exists; `version` is then the release offered in its place, if any. `new_origins`,
 /// `new_services` and `gains_storage` are what the offered version asks for beyond the installed
-/// one. `incompatible` is the newest newer version, when it does not run on this Genesis.
+/// one. `incompatible` is the newest newer version, when it does not run on this Hacklet.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppletUpdate {
@@ -866,7 +866,7 @@ pub struct CandidateVersion {
 // ---------------------------------------------------------------------------------------------
 // Compatibility
 
-/// `Outdated`: built for an older Genesis. `Newer`: needs a newer Genesis. `Mixed`: both.
+/// `Outdated`: built for an older Hacklet. `Newer`: needs a newer Hacklet. `Mixed`: both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Direction {
@@ -1076,10 +1076,10 @@ pub enum Encoding {
 /// outside `compat`.
 pub const RELEASE_FORMAT: u32 = 1;
 
-/// Written by `genesis-applet publish` beside the bundle, and uploaded by CI with a `source`
-/// block. The same fields as `ReleaseRecord` in `@nirvanacp/let`.
+/// Written by `hacklet applet publish` beside the bundle, and uploaded by CI with a `source`
+/// block. The same fields as `ReleaseRecord` in `hacklet/contracts`.
 ///
-/// Unknown fields are ignored, here and in the nested blocks, so a newer `genesis-applet` can add
+/// Unknown fields are ignored, here and in the nested blocks, so a newer `hacklet applet` can add
 /// fields without hiding its releases from older phones; `releaseFormat` marks a breaking change.
 /// The CLI's `validateReleaseRecord` stays strict.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1120,9 +1120,10 @@ pub struct ReleaseCapabilities {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseToolchain {
-    /// Only in records made before the tools were published to npm.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub genesis_commit: Option<String>,
+    /// Only in records made before the tools were published to npm, under the key the app had
+    /// before it was renamed. Published records cannot change, so it is read and never written.
+    #[serde(rename = "genesisCommit", default, skip_serializing)]
+    pub legacy_commit: Option<String>,
     pub node: String,
     pub tools: String,
     pub sdk: String,
@@ -1157,7 +1158,7 @@ pub struct ReleaseRepository {
 // ---------------------------------------------------------------------------------------------
 // Limits and errors
 
-/// Sent to every document in `bound`. The same fields as `Limits` in `@nirvanacp/let`.
+/// Sent to every document in `bound`. The same fields as `Limits` in `hacklet/contracts`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limits {
@@ -1187,7 +1188,7 @@ pub struct Limits {
     /// The foreground can let a hidden page use one website feature once (`context.grant`).
     #[serde(default)]
     pub grants: bool,
-    /// The host rests covered contexts and takes `context.hold`. Absent in an older Genesis.
+    /// The host rests covered contexts and takes `context.hold`. Absent in an older Hacklet.
     #[serde(default)]
     pub activity: bool,
     /// Input page calls one context takes at once before the host answers `RATE_LIMITED`.
@@ -1199,11 +1200,11 @@ pub struct Limits {
     /// The user turned this applet's debug log on: documents send their events with `debug.log`.
     #[serde(default)]
     pub debug_log: bool,
-    /// The shell routes a `context.navigate` with `sameDocument` inside the page. Absent in an older Genesis.
+    /// The shell routes a `context.navigate` with `sameDocument` inside the page. Absent in an older Hacklet.
     #[serde(default)]
     pub in_page_navigation: bool,
     /// The host may discard idle covered context pages and takes `context.active`. It discards only
-    /// for a foreground whose hello declared `client.discard`. Absent in an older Genesis.
+    /// for a foreground whose hello declared `client.discard`. Absent in an older Hacklet.
     #[serde(default)]
     pub discard: bool,
 }
@@ -1247,7 +1248,7 @@ impl Default for Limits {
     }
 }
 
-/// The same names as `ERROR_CODES` in `@nirvanacp/let`.
+/// The same names as `ERROR_CODES` in `hacklet/contracts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
@@ -1406,7 +1407,7 @@ pub enum Call {
         /// The applet asks the page to route inside its document. The shell falls back to a load.
         #[serde(default)]
         same_document: bool,
-        /// Whether the page shows its own link to `url`. Optional; an older Genesis ignores it.
+        /// Whether the page shows its own link to `url`. Optional; an older Hacklet ignores it.
         #[serde(default)]
         link_hint: Option<LinkHint>,
     },

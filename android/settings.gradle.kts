@@ -26,6 +26,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Nirvana Genesis"
+rootProject.name = "Hacklet"
 include(":app")
  

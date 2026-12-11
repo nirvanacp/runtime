@@ -1,5 +1,5 @@
 [package]
-name = "genesis-servelet-runtime"
+name = "hacklet-servelet-runtime"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

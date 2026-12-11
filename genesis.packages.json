@@ -1,9 +1,0 @@
-{
-  "schemaVersion": 1,
-  "applets": [
-    {
-      "id": "hn-bookmarks",
-      "drawer": true
-    }
-  ]
-}

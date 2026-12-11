@@ -1,5 +1,5 @@
 use crate::storage::{Database, StorageError, completion};
-use genesis_contracts::{ErrorCode, StorageJob};
+use hacklet_contracts::{ErrorCode, StorageJob};
 use crate::sink::EventSink;
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -21,7 +21,7 @@ pub fn start(path: PathBuf, sink: Arc<dyn EventSink>) -> std::result::Result<(),
     }
     let (sender, receiver) = sync_channel::<StorageJob>(64);
     std::thread::Builder::new()
-        .name("genesis-sqlite".into())
+        .name("hacklet-sqlite".into())
         .spawn(move || {
             let mut database = None;
             for job in receiver {

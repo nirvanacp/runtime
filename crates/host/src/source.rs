@@ -1,7 +1,7 @@
 //! Where an installed applet came from, and the rules that decide whether a new build of it is
 //! an install, an update, a downgrade, a replacement or refused.
 use crate::semver;
-use genesis_contracts::{Channel, ReleaseHome, ReviewOutcome, SourceKind};
+use hacklet_contracts::{Channel, ReleaseHome, ReviewOutcome, SourceKind};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -82,7 +82,7 @@ impl Source {
                 }
             }
             Source::File { .. } => "File".into(),
-            Source::Bundled { .. } => "Bundled with Genesis".into(),
+            Source::Bundled { .. } => "Bundled with Hacklet".into(),
             Source::Dev { .. } => "Development build".into(),
         }
     }

@@ -2,10 +2,11 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { checkLayout, ensureFramework, importLet, root } from "../../tools/workspace.mjs";
+import { checkLayout, ensureFramework, importHacklet, root } from "../../tools/workspace.mjs";
 
-// The Let checkout that genesis.workspace.json names; it brings the framework and its build tools.
-const { letDirectory } = checkLayout({ requireApplets: false });
+// The framework checkout that hacklet.workspace.json names; its hacklet package brings the contracts,
+// the SDK and the applet build tools.
+const { hackletDirectory } = checkLayout({ requireApplets: false });
 
 // Subprocesses use argument arrays; a build never installs dependencies.
 function run(executable, args, env = {}, capture = false) {
@@ -36,25 +37,24 @@ if (!["check", "assets", "native", "all"].includes(stage) || !["debug", "release
 const published = variant !== "debug";
 const cargo = options.get("--cargo") || "cargo";
 const sdk = options.get("--sdk") || process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
-const generated = path.join(root, "android/app/build/generated/genesis", variant);
-const intermediates = path.join(root, "target/genesis", variant);
+const generated = path.join(root, "android/app/build/generated/hacklet", variant);
+const intermediates = path.join(root, "target/hacklet", variant);
 // The manifest overlay with the drawer aliases; Gradle passes the location AGP chose.
 const manifestOverlay = path.resolve(options.get("--manifest") ?? path.join(generated, "manifest", "AndroidManifest.xml"));
 // Release and developer builds share one optimized Cargo build.
-const env = { CARGO_TARGET_DIR: path.join(root, "target/genesis", published ? "release" : "debug", "cargo") };
+const env = { CARGO_TARGET_DIR: path.join(root, "target/hacklet", published ? "release" : "debug", "cargo") };
 
 async function requireFile(filename, message) {
   try { await access(filename); } catch { throw new Error(message); }
 }
 
-// Builds Let's framework packages in dependency order: @nirvanacp/let, then the SDK that applets bundle.
+// Builds the framework's hacklet package: the contracts, then the SDK that applets bundle.
 async function check() {
-  if (process.versions.node !== "24.15.0") throw new Error("Use Node 24.15.0: nvm install && nvm use, or set genesis.node in android/local.properties");
-  const tsc = path.join(letDirectory, "node_modules/typescript/lib/tsc.js");
-  await requireFile(tsc, `Missing Let's npm dependencies. Run npm ci in ${letDirectory}.`);
-  run(process.execPath, [tsc, "-p", path.join(letDirectory, "packages/let/tsconfig.json")]);
-  run(process.execPath, [path.join(letDirectory, "packages/sdk/build.mjs")]);
-  run(process.execPath, [tsc, "-p", path.join(letDirectory, "packages/sdk/tsconfig.json")]);
+  if (process.versions.node !== "24.15.0") throw new Error("Use Node 24.15.0: nvm install && nvm use, or set hacklet.node in android/local.properties");
+  for (const dependency of ["typescript", "esbuild"]) {
+    await requireFile(path.join(hackletDirectory, "node_modules", dependency, "package.json"), `Missing the framework's npm dependencies. Run npm ci in ${hackletDirectory}.`);
+  }
+  run(process.execPath, [path.join(hackletDirectory, "packages/hacklet/build.mjs")]);
 }
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -82,7 +82,7 @@ async function download(url) {
 // record's, the record is valid and names this applet and the pinned tag's version, and the
 // bundle's manifest names this applet.
 async function downloadRelease({ id, release }) {
-  const directory = path.join(root, "target/genesis/releases", id, release.tag.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\./, "_"));
+  const directory = path.join(root, "target/hacklet/releases", id, release.tag.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\./, "_"));
   const bundleFile = path.join(directory, `applet-${id}.bundle.json`);
   const recordFile = path.join(directory, `applet-${id}.release.json`);
   const cached = await Promise.all([readFile(bundleFile), readFile(recordFile)]).catch(() => null);
@@ -101,10 +101,10 @@ async function downloadRelease({ id, release }) {
 
 // Fails unless the bundle and record bytes are the pinned release of this applet.
 async function checkRelease(id, release, bundleBytes, recordBytes) {
-  const { validateReleaseRecord } = await importLet("packages/let/dist/index.js");
+  const { validateReleaseRecord } = await importHacklet("packages/hacklet/dist/contracts/index.js");
   const failure = `${id} release ${release.tag} from ${release.repository}`;
   const actual = sha256(bundleBytes);
-  if (actual !== release.sha256) throw new Error(`${failure}: the bundle's SHA-256 is ${actual}, but genesis.packages.json pins ${release.sha256}`);
+  if (actual !== release.sha256) throw new Error(`${failure}: the bundle's SHA-256 is ${actual}, but hacklet.packages.json pins ${release.sha256}`);
   let record, bundle;
   try { record = validateReleaseRecord(JSON.parse(recordBytes.toString("utf8"))); }
   catch (error) { throw new Error(`${failure}: invalid release record: ${error.message}`); }
@@ -133,10 +133,10 @@ async function resolveApplet({ id, drawer, release, base, manifest }) {
     return { manifest: downloaded.bundle.bundle.manifest, drawer, bundleFile: downloaded.bundleFile, recordFile: downloaded.recordFile, icon: bundleIcon(downloaded.bundle) };
   }
   // The applet repository's node_modules holds the SDK and React, which a source build takes from
-  // the workspace's Let checkout, reinstalled when the framework files changed.
+  // the workspace's framework checkout, reinstalled when the framework files changed.
   await ensureFramework(base);
-  const { buildApplet } = await importLet("packages/applet-tools/src/build.mjs");
-  const { containedFile } = await importLet("packages/applet-tools/src/manifest.mjs");
+  const { buildApplet } = await importHacklet("packages/hacklet/tools/applet/build.mjs");
+  const { containedFile } = await importHacklet("packages/hacklet/tools/applet/manifest.mjs");
   const built = await buildApplet(base, path.join(intermediates, "bundles", manifest.id), { debug: variant === "debug" });
   console.log(`${manifest.id}: built from source`);
   const icon = manifest.shell?.icon ? await readFile(await containedFile(base, manifest.shell.icon)) : null;
@@ -146,14 +146,14 @@ async function resolveApplet({ id, drawer, release, base, manifest }) {
 // Each selected applet becomes assets/bundles/applet-<id>.bundle.json, which the shell stages on
 // the first launch after an install or update. A published release also brings its record.
 async function assets() {
-  // Let's applet tools import @nirvanacp/let, which check() has just built.
+  // The applet tools import the hacklet package's built contracts, which check() has just built.
   const { readPackages, requireSource } = await import("../../tools/check-packages.mjs");
   const output = path.join(generated, "assets");
   await rm(output, { recursive: true, force: true });
   await mkdir(path.join(output, "bundles"), { recursive: true });
   const applets = [];
   for (const entry of await readPackages()) {
-    if (published && !entry.release) throw new Error(`A ${variant} build needs a published release for ${entry.id}: add release to its genesis.packages.json entry`);
+    if (published && !entry.release) throw new Error(`A ${variant} build needs a published release for ${entry.id}: add release to its hacklet.packages.json entry`);
     requireSource(entry);
     const applet = await resolveApplet(entry);
     for (const file of [applet.bundleFile, applet.recordFile].filter(Boolean)) {
@@ -199,17 +199,17 @@ async function drawerEntries(applets) {
       `    <color name="${name}_bg">${manifest.shell.accent ?? "#5F6368"}</color>`);
     aliases.push([
       `        <activity-alias`,
-      `            android:name="app.nirvana.genesis.alias.${name}"`,
+      `            android:name="hacklet.nirvana.computer.alias.${name}"`,
       `            android:enabled="true"`,
       `            android:exported="true"`,
       `            android:icon="@mipmap/${name}"`,
       `            android:label="@string/${name}_label"`,
-      `            android:targetActivity="app.nirvana.genesis.AppletEntryActivity">`,
+      `            android:targetActivity="hacklet.nirvana.computer.AppletEntryActivity">`,
       `            <intent-filter>`,
       `                <action android:name="android.intent.action.MAIN" />`,
       `                <category android:name="android.intent.category.LAUNCHER" />`,
       `            </intent-filter>`,
-      `            <meta-data android:name="app.nirvana.genesis.APPLET_ID" android:value="${escapeXml(manifest.id)}" />`,
+      `            <meta-data android:name="hacklet.nirvana.computer.APPLET_ID" android:value="${escapeXml(manifest.id)}" />`,
       `        </activity-alias>`].join("\n"));
     console.log(`${manifest.id}: app drawer entry`);
   }
@@ -236,10 +236,10 @@ async function native() {
   await rm(output, { recursive: true, force: true });
   await mkdir(output, { recursive: true });
   run(cargo, ["ndk", "-t", "arm64-v8a", "-t", "x86_64", "--platform", "26", "-o", output,
-    "build", "--locked", "-p", "genesis-host-android", ...(published ? ["--release"] : [])],
+    "build", "--locked", "-p", "hacklet-host-android", ...(published ? ["--release"] : [])],
   { ...env, ANDROID_NDK_HOME: ndk, ANDROID_HOME: sdk });
   for (const abi of ["arm64-v8a", "x86_64"]) {
-    await requireFile(path.join(output, abi, "libgenesis_host.so"), `Native build did not produce ${abi}/libgenesis_host.so`);
+    await requireFile(path.join(output, abi, "libhacklet_host.so"), `Native build did not produce ${abi}/libhacklet_host.so`);
   }
 }
 
@@ -247,8 +247,8 @@ try {
   await check();
   if (stage === "assets" || stage === "all") await assets();
   if (stage === "native" || stage === "all") await native();
-  console.log(`Genesis ${variant} ${stage} build passed. Build output is ready for device qualification.`);
+  console.log(`Hacklet ${variant} ${stage} build passed. Build output is ready for device qualification.`);
 } catch (error) {
-  console.error(`Genesis build failed: ${error.message}`);
+  console.error(`Hacklet build failed: ${error.message}`);
   process.exitCode = 1;
 }

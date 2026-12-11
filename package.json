@@ -1,6 +1,6 @@
 {
-  "name": "genesis",
-  "version": "0.0.2",
+  "name": "hacklet-runtime",
+  "version": "0.1.0",
   "license": "MIT",
   "private": true,
   "engines": {
@@ -11,6 +11,7 @@
   "scripts": {
     "typecheck": "node tools/workspace.mjs typecheck",
     "check:packages": "node tools/check-packages.mjs",
+    "check:names": "node tools/check-names.mjs",
     "workspace": "node tools/workspace.mjs",
     "build": "node android/tools/build.mjs --stage all --variant debug"
   }

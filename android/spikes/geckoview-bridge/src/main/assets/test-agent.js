@@ -1,8 +1,8 @@
 // Stands in for page.js: the same capture-and-delete and history patch the SDK agent does.
 (() => {
   const scope = window;
-  const bridge = scope.__genesisBridge;
-  try { delete scope.__genesisBridge; } catch { scope.__genesisBridge = undefined; }
+  const bridge = scope.__hackletBridge;
+  try { delete scope.__hackletBridge; } catch { scope.__hackletBridge = undefined; }
   if (!bridge) return;
   const send = text => bridge.postMessage(text);
   for (const name of ["pushState", "replaceState"]) {
@@ -18,7 +18,7 @@
     send("click trusted=" + event.isTrusted + " activation=" + navigator.userActivation.isActive);
   }, true);
   document.addEventListener("keydown", event => send("key " + event.key + " trusted=" + event.isTrusted), true);
-  const pageSees = typeof window.wrappedJSObject.__genesisBridge;
+  const pageSees = typeof window.wrappedJSObject.__hackletBridge;
   send("agent APPLET url=" + location.href + " readyState=" + document.readyState + " pageSeesBridge=" + pageSees +
-    " stillHere=" + typeof scope.__genesisBridge + " title=" + document.title);
+    " stillHere=" + typeof scope.__hackletBridge + " title=" + document.title);
 })();
